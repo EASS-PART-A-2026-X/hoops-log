@@ -427,6 +427,70 @@ def test_a_saved_fake_result_has_no_timing_noise(monkeypatch, tmp_path, capsys):
     assert "latency not recorded" in next(tmp_path.glob("*.md")).read_text()
 
 
+def _repo_like_ours(tmp_path, monkeypatch):
+    """A real git repository shaped like this one, with run_evals looking at it."""
+    import subprocess
+
+    def git(*args):
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+
+    git("init", "-q")
+    for path, text in {
+        "ai-service/app/agent.py": "INSTRUCTIONS = 'v1'\n",
+        "ai-service/evals/cases.py": "CASES = []\n",
+        "ai-service/evals/results/old.json": "{}\n",
+        "ai-service/tests/test_x.py": "\n",
+        "frontend/x.ts": "\n",
+    }.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    git("add", "-A")
+    git("commit", "-q", "-m", "start")
+    monkeypatch.setattr(run_evals, "HERE", tmp_path / "ai-service" / "evals")
+    return tmp_path
+
+
+def test_a_clean_tree_gives_the_plain_commit(tmp_path, monkeypatch):
+    _repo_like_ours(tmp_path, monkeypatch)
+    commit = run_evals._git_commit()
+    assert commit and "+uncommitted" not in commit
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "ai-service/app/agent.py",  # the prompt lives here: the one that mattered
+        "ai-service/evals/cases.py",
+        "ai-service/tests/test_x.py",
+    ],
+)
+def test_an_edit_anywhere_in_the_ai_service_makes_the_result_uncommitted(
+    tmp_path, monkeypatch, path
+):
+    _repo_like_ours(tmp_path, monkeypatch)
+    (tmp_path / path).write_text("changed\n")
+    assert run_evals._git_commit().endswith("+uncommitted")
+
+
+def test_a_new_file_in_the_ai_service_makes_it_uncommitted(tmp_path, monkeypatch):
+    _repo_like_ours(tmp_path, monkeypatch)
+    (tmp_path / "ai-service/app/new_prompt.py").write_text("x = 1\n")
+    assert run_evals._git_commit().endswith("+uncommitted")
+
+
+def test_what_a_run_writes_and_other_folders_do_not_count(tmp_path, monkeypatch):
+    _repo_like_ours(tmp_path, monkeypatch)
+    (tmp_path / "ai-service/evals/results/new.json").write_text("{}\n")  # a result
+    (tmp_path / "ai-service/evals/results/old.json").write_text('{"a": 1}\n')
+    (tmp_path / "frontend/x.ts").write_text("changed\n")  # not this service
+    assert not run_evals._git_commit().endswith("+uncommitted")
+
+
 def test_the_results_folder_does_not_make_the_code_count_as_uncommitted(monkeypatch):
     seen = []
 
