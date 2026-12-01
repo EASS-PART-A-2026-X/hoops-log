@@ -20,7 +20,7 @@ A shot chart for basketball players and coaches: log your shots, see where you s
 
 ![Hoops Log: the heat map of a player's shots on a 3D court, with the shooting percentage of each zone](docs/images/hoops-log.png)
 
-[Run it](#run-it) · [The app](#the-app) · [Endpoints](#endpoints) · [Security](#accounts-and-security) · [Tests](#test) · [How I know the tests are good](#how-i-know-the-tests-are-good) · [The AI service](#the-ai-service) · [How the AI path fails](#how-the-ai-path-fails) · [How I evaluate the AI](#how-i-evaluate-the-ai) · [The software factory](#the-software-factory) · [AI use](#ai-use) · [Open-source contributions](#open-source-contributions)
+[Run it](#run-it) · [The app](#the-app) · [Endpoints](#endpoints) · [Security](#accounts-and-security) · [Analytics and privacy](#analytics-and-privacy) · [Tests](#test) · [How I know the tests are good](#how-i-know-the-tests-are-good) · [The AI service](#the-ai-service) · [How the AI path fails](#how-the-ai-path-fails) · [How I evaluate the AI](#how-i-evaluate-the-ai) · [The software factory](#the-software-factory) · [AI use](#ai-use) · [Open-source contributions](#open-source-contributions)
 
 **Course checklist**
 - [x] **EX1, backend:** CRUD API with validation, SQLite that survives restarts, Docker, and tests with a mutation score ([how I know the tests are good](#how-i-know-the-tests-are-good))
@@ -190,6 +190,15 @@ Every shot belongs to an account. You sign up with an email, a username and a pa
 - The rate limits live in memory, per process: with several workers each counts on its own. Behind a reverse proxy, start the server with `--proxy-headers` and `--forwarded-allow-ips` set to the proxy's address, or every visitor shares one limit.
 - Logging out while the server cannot be reached forgets the token on this device only; it stays valid on the server for up to 7 days. Logging out again once the server is back ends it at once.
 - Shots saved before accounts existed stay in the database file and belong to nobody: no account sees them and nothing deletes them.
+
+## Analytics and privacy
+The app can count how it is used with [PostHog](https://posthog.com) (EU cloud, free plan). It is **off unless a key is set when the frontend is built** (`VITE_PUBLIC_POSTHOG_KEY`, see [frontend/README.md](frontend/README.md)), so local runs, the tests and CI send nothing. When it is on:
+
+- **Five counts only:** an account was created, the demo was opened, Deni was asked something, a shot was added (by hand or through Deni), a shot film was watched. The only extra value is from a fixed list (`form` or `chat`, `shot` or `session`). Two things are counted the way they happen: *Save all* of three shots counts three shots added, and Deni being asked counts when the message is sent, even if his AI helper then fails (so it measures use, not successes).
+- **Never sent:** usernames, emails, passwords, shot notes, positions or ids, and never what you say to Deni (only that he was asked). The code's types refuse such values and a run-time filter drops them; tests try to push personal data through and break the rules on purpose to prove it (`frontend/src/analytics.ts`).
+- **Standard technical details** that PostHog's library adds to every event on its own: browser and operating system, screen size, language, time zone, the page address with any query string (the app's only one is a harmless `?title` flag), and the page that linked to it (the referrer). They are not tied to a person.
+- **Nobody is identified:** no autocapture, no page views, no session recording, no user profiles. The browser keeps one random id in localStorage (no cookie) so that a returning visitor is not counted as new; it holds nothing about the person and a visitor can clear it. The browser's Do Not Track setting is respected. Anything PostHog's project settings could switch on from afar (error capture, heatmaps, dead clicks, surveys, performance) is switched off in the code too. The PostHog project should also have "Discard client IP data" switched on.
+- Your messages to Deni go to an AI model, which is a separate matter: see [The AI service](#the-ai-service).
 
 ## Test
 Backend, from `backend/`:

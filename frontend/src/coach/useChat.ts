@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, SENT_TURNS, deleteChatHistory, getChatHistory, sendChat } from '../api'
 import type { ChatTurn, Shot, ShotInput } from '../api'
 import type { MapShot } from '../court/stats'
+import { track } from '../analytics'
 import { shooterKey } from '../shooter'
 import { today } from '../today'
 import { buildStats } from './chatStats'
@@ -114,6 +115,7 @@ export function useChat({ shots, player, say, onCreate, onSaved, onOutcome }: Op
     async (raw: string) => {
       const text = raw.trim()
       if (text === '' || pending.current !== null) return
+      track('deni_asked') // only that he was asked: never what was said
       const who = player
       // What the AI is shown: the chat so far (not the app's own error notes) and the new message, at most SENT_TURNS.
       const history: ChatTurn[] = (chatsRef.current[shooterKey(who)] ?? [])

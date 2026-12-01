@@ -6,6 +6,8 @@ import { ApiError } from '../api'
 import AuthScreen from './AuthScreen'
 import { LEAVE_MS } from '../game/titleSeen'
 
+const track = vi.fn()
+vi.mock('../analytics', () => ({ track: (...a: unknown[]) => track(...a) }))
 const loginAccount = vi.fn()
 const registerAccount = vi.fn()
 vi.mock('../api', async (importOriginal) => {
@@ -18,6 +20,7 @@ const USER = { id: 1, email: 'yuly@example.com', username: 'Yuly' }
 beforeEach(() => {
   loginAccount.mockReset()
   registerAccount.mockReset()
+  track.mockReset()
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }))
 })
 afterEach(() => {
@@ -68,6 +71,7 @@ describe('the log in form', () => {
     await user.click(screen.getByRole('button', { name: "LET'S PLAY" }))
     expect(loginAccount).toHaveBeenCalledWith('yuly', 'my pass ')
     await waitFor(() => expect(onAuthenticated).toHaveBeenCalledWith(USER))
+    expect(track).not.toHaveBeenCalled() // logging in is not a sign-up
   })
 
   it('Enter in the password field submits', async () => {
@@ -255,6 +259,19 @@ describe('the sign up form', () => {
       password_confirm: 'a long enough password',
     })
     await waitFor(() => expect(onAuthenticated).toHaveBeenCalledWith(USER))
+    expect(track).toHaveBeenCalledExactlyOnceWith('signed_up') // counted, with nothing about who
+  })
+
+  it('a failed sign-up is not counted', async () => {
+    registerAccount.mockRejectedValue(new ApiError('conflict', 'That username is already used', 'username'))
+    const { user } = await toSignUp()
+    await user.type(field('Email'), 'a@b.co')
+    await user.type(field('Username'), 'taken')
+    await user.type(field('Password'), 'a long enough password')
+    await user.type(field('Repeat password'), 'a long enough password')
+    await user.click(screen.getByRole('button', { name: 'CREATE PLAYER' }))
+    await screen.findByText('That username is already used')
+    expect(track).not.toHaveBeenCalled()
   })
 
   it('a taken username is shown under that field, focused, and goes away when edited', async () => {

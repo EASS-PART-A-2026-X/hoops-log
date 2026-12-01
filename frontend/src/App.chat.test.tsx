@@ -35,6 +35,8 @@ vi.mock('./api', async (importOriginal) => {
 })
 // The 3D figure needs WebGL, which jsdom does not have.
 vi.mock('./coach/Deni3D', () => ({ default: () => <div data-testid="deni-3d" /> }))
+const track = vi.fn()
+vi.mock('./analytics', () => ({ track: (...a: unknown[]) => track(...a) }))
 const api = await import('./api')
 const available = vi.mocked(api.chatAvailable)
 const chat = vi.mocked(api.sendChat)
@@ -71,6 +73,7 @@ beforeEach(() => {
   available.mockResolvedValue(true)
   chat.mockReset()
   create.mockReset()
+  track.mockReset()
   list.mockClear()
 })
 afterEach(() => {
@@ -196,6 +199,8 @@ describe('adding a shot through the chat', () => {
     // The list is refreshed from the backend, once, and the app says so.
     await waitFor(() => expect(list.mock.calls.length).toBe(listed + 1))
     expect(await screen.findByText('Saved shot #99.')).toBeTruthy()
+    // Counted: one question to Deni, one shot added through the chat. Nothing about what was said.
+    expect(track.mock.calls).toEqual([['deni_asked'], ['shot_added', { via: 'chat' }]])
   })
 
   it('refreshes the list once and says one thing for a whole Save all', async () => {
@@ -210,6 +215,7 @@ describe('adding a shot through the chat', () => {
     await userEvent.click(saveAll)
     await waitFor(() => expect(create).toHaveBeenCalledTimes(2))
     expect(await screen.findByText('Saved 2 shots.')).toBeTruthy()
+    expect(track.mock.calls.filter((c) => c[0] === 'shot_added')).toEqual([['shot_added', { via: 'chat' }], ['shot_added', { via: 'chat' }]])
     await waitFor(() => expect(list.mock.calls.length).toBe(listed + 1))
   })
 

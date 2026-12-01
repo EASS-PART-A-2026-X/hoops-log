@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { track } from './analytics'
 import { ApiError, MAX_PAGES, PAGE_SIZE, chatAvailable, createShot, deleteShot, updateShot } from './api'
 import type { Shot, ShotInput, User } from './api'
 import NbaCompare from './NbaCompare'
@@ -92,9 +93,10 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
 
   // After a write, show the backend's fresh data, not our guess of it.
   // One shot or a whole batch is saved: say so once, play one sound, and show the backend's fresh list once.
-  async function afterSaved(saved: Shot[]) {
+  async function afterSaved(saved: Shot[], via: 'form' | 'chat') {
     const last = saved.at(-1)
     if (!last) return
+    for (let i = 0; i < saved.length; i++) track('shot_added', { via })
     const text = saved.length === 1 ? `Saved shot #${last.id}.` : `Saved ${saved.length} shots.`
     setNotice({ kind: 'ok', text })
     play(last.made ? 'swish' : 'rim')
@@ -103,7 +105,7 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
   }
 
   async function add(input: ShotInput) {
-    await afterSaved([await createShot(input)])
+    await afterSaved([await createShot(input)], 'form')
     setDrawerView('list') // show the new row
   }
 
@@ -260,6 +262,7 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
 
   // The demo and the shot list are two different lists: switching drops what was selected in the other one.
   function setDemoOn(on: boolean) {
+    if (on) track('demo_opened')
     setDemo(on)
     setPickedId(null)
     setDrawerOpen(false)
@@ -322,7 +325,7 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
     player: user?.username ?? '',
     say: coach.say,
     onCreate: createShot,
-    onSaved: afterSaved,
+    onSaved: (saved) => afterSaved(saved, 'chat'),
     // An answer means it is there; a failure is checked against the backend's own view of it.
     onOutcome: (answered) => (answered ? setAiAvailable(true) : checkAi()),
   })

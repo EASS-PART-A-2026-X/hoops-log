@@ -8,6 +8,8 @@ import { today } from '../today'
 import { buildStats } from './chatStats'
 import { useChat } from './useChat'
 
+const track = vi.fn()
+vi.mock('../analytics', () => ({ track: (...a: unknown[]) => track(...a) }))
 vi.mock('../api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api')>()),
   sendChat: vi.fn(),
@@ -21,6 +23,7 @@ const forgetCall = vi.mocked(deleteChatHistory)
 
 afterEach(cleanup)
 beforeEach(() => {
+  track.mockReset()
   chatCall.mockReset()
   historyCall.mockReset()
   historyCall.mockResolvedValue([])
@@ -67,6 +70,13 @@ function setup(over: { shots?: MapShot[]; player?: string } = {}) {
 }
 
 describe('sending a message', () => {
+  it('counts the question for the analytics, and never what was said', async () => {
+    chatCall.mockResolvedValue(answer())
+    const { send } = setup()
+    await send('my secret question about Yuly')
+    expect(track).toHaveBeenCalledExactlyOnceWith('deni_asked')
+  })
+
   it('does not send a message that got no answer again as part of the conversation', async () => {
     chatCall.mockRejectedValueOnce(new ApiError('unavailable', 'down')).mockResolvedValue(answer())
     const { result, send } = setup()
