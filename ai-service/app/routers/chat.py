@@ -122,6 +122,20 @@ def token_required() -> bool:
     return value not in ("", "0", "false", "no", "off")
 
 
+_complained = False
+
+
+def _complain_once() -> None:
+    """The caller only sees a plain 401 (and the backend turns it into a plain 502), so the
+    reason is written to this service's own log, once."""
+    global _complained
+    if not _complained:
+        _complained = True
+        log.error(
+            "AI_REQUIRE_TOKEN is set but AI_SERVICE_TOKEN is empty: refusing chats"
+        )
+
+
 def require_token(
     x_service_token: Annotated[str | None, Header()] = None,
 ) -> None:
@@ -136,6 +150,7 @@ def require_token(
     expected = service_token()
     if not expected:
         if token_required():
+            _complain_once()
             raise HTTPException(401, "Missing or wrong service token.")
         return
     if x_service_token is None or not hmac.compare_digest(

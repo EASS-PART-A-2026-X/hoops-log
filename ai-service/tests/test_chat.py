@@ -650,3 +650,20 @@ def test_what_a_request_cost_is_logged(client, use_model, caplog):
     )
     # Only numbers: nothing the player wrote or Deni answered is logged.
     assert "right corner" not in line
+
+
+def test_a_missing_required_token_is_logged_once_for_the_operator(
+    client, use_model, monkeypatch, caplog
+):
+    from app.routers import chat as chat_routes
+
+    chat_routes._complained = False
+    monkeypatch.setenv("AI_REQUIRE_TOKEN", "true")
+    with use_model(TestModel(custom_output_args=GOOD)), caplog.at_level("ERROR"):
+        for _ in range(3):
+            assert post(client).status_code == 401
+    logged = [
+        r.getMessage() for r in caplog.records if "AI_REQUIRE_TOKEN" in r.getMessage()
+    ]
+    assert len(logged) == 1
+    assert "AI_SERVICE_TOKEN is empty" in logged[0]
