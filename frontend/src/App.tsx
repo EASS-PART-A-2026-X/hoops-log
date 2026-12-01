@@ -98,7 +98,8 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
     const text = saved.length === 1 ? `Saved shot #${last.id}.` : `Saved ${saved.length} shots.`
     setNotice({ kind: 'ok', text })
     play(last.made ? 'swish' : 'rim')
-    await refresh()
+    // Shots from the chat are saved to the account, so it is the account's list that is refreshed (not the demo's).
+    await mine.refresh()
   }
 
   async function add(input: ShotInput) {
@@ -314,9 +315,11 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
   useEffect(() => {
     if (coachOpen) checkAi()
   }, [coachOpen, checkAi])
+  // Deni always talks about the account's own log, even while the demo is on: the demo's made-up shots and name
+  // must never reach his saved conversation, his numbers or "Start over".
   const chat = useChat({
-    shots: shooterShots ?? [],
-    player: shooter,
+    shots: mine.shots ?? [],
+    player: user?.username ?? '',
     say: coach.say,
     onCreate: createShot,
     onSaved: afterSaved,
