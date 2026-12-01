@@ -427,26 +427,42 @@ def test_login_failures_are_limited_per_address_and_account(anon, monkeypatch):
 def test_every_way_to_type_an_account_spends_one_failure_budget(
     anon, monkeypatch, spellings
 ):
-    monkeypatch.setattr(security.login_failures, "limit", 3)
+    # one failure with EACH spelling: together they use up the budget exactly
+    monkeypatch.setattr(security.login_failures, "limit", len(spellings))
     register(anon)
-    for n in range(3):
-        name = spellings[n % len(spellings)]
+    for name in spellings:
         assert login(anon, name=name, password="wrong wrong wrong").status_code == 401
-    # the budget is spent: every other spelling of the same account waits too
+    # the budget is spent: every spelling of the same account waits now
     for name in spellings:
         blocked = login(anon, name=name, password="wrong wrong wrong")
         assert blocked.status_code == status.HTTP_429_TOO_MANY_REQUESTS, name
     assert login(anon).status_code == 429  # even the right password
 
 
-def test_failures_on_names_that_are_no_account_share_one_budget_per_spelling_family(
+def test_a_good_login_under_another_spelling_clears_the_failures(anon, monkeypatch):
+    monkeypatch.setattr(security.login_failures, "limit", 3)
+    register(anon)
+    for name in ["yuly", "YULY"]:
+        assert login(anon, name=name, password="wrong wrong wrong").status_code == 401
+    assert login(anon, name="yuly@example.com").status_code == 200  # the email
+    for name in ["\uff59\uff55\uff4c\uff59", "Yuly"]:  # the budget is whole again
+        assert login(anon, name=name, password="wrong wrong wrong").status_code == 401
+
+
+def test_names_that_are_no_account_share_a_budget_per_spelling_family(
     anon, monkeypatch
 ):
-    monkeypatch.setattr(security.login_failures, "limit", 2)
+    monkeypatch.setattr(security.login_failures, "limit", 3)
     register(anon)
-    for name in ["nobody", "NOBODY"]:
+    family = ["nobody", "NOBODY", "  nobody  "]
+    for name in family:
         assert login(anon, name=name, password="wrong wrong wrong").status_code == 401
-    assert login(anon, name="nobody", password="x" * 12).status_code == 429
+    for name in [*family, "\uff4e\uff4f\uff42\uff4f\uff44\uff59"]:  # + full-width
+        blocked = login(anon, name=name, password="x" * 12)
+        assert blocked.status_code == 429, name
+    # the answer for an unknown name looks like the one for a real account
+    real = login(anon, password="wrong wrong wrong")
+    assert real.status_code == 401
     # an unknown name does not eat the real account's budget
     assert login(anon).status_code == 200
 
