@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { track } from './analytics'
 import { ApiError, fetchChartSvg } from './api'
 import type { Shot } from './api'
 import type { CourtScene, FilmState, MapMode } from './court/CourtScene'
@@ -267,11 +268,13 @@ export default function ShotMap({ shots, loadError, retrying, onRetry, selectedI
       filmShots.current = [filtered[selectedIndex]!]
       setFilmResults([filtered[selectedIndex]!.made])
       scene.startFilm([selectedIndex], 'shot')
+      track('shot_film_watched', { kind: 'shot' })
     } else {
       const indices = latestIndices(filtered)
       filmShots.current = indices.map((i) => filtered[i]!)
       setFilmResults(filmShots.current.map((s) => s.made))
       scene.startFilm(indices, 'session')
+      track('shot_film_watched', { kind: 'session' })
     }
   }
   const closeFilm = useCallback(() => {

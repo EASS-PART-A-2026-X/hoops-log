@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { ApiError, loginAccount, registerAccount } from '../api'
+import { track } from '../analytics'
 import type { User } from '../api'
 import Logo from '../Logo'
 import TitleBackdrop from '../TitleBackdrop'
@@ -173,6 +174,7 @@ export default function AuthScreen({ mode: startMode = 'login', notice = null, a
       const user = register
         ? await registerAccount({ email: email.trim(), username: username.trim(), password, password_confirm: confirm })
         : await loginAccount(login.trim(), password)
+      if (register) track('signed_up')
       play('start')
       setPassword('')
       setConfirm('')

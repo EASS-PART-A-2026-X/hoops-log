@@ -22,6 +22,8 @@ const listShots = vi.fn(async () => ({ shots: mine, truncated: false }))
 const listDemoShots = vi.fn(async () => demoShots)
 const createShot = vi.fn(async (input: ShotInput) => ({ ...make(99, 'yuly'), ...input, id: 99 }))
 const updateShot = vi.fn()
+const track = vi.fn()
+vi.mock('./analytics', () => ({ track: (...a: unknown[]) => track(...a) }))
 // The AI helper: offline by default, so the by-hand form is on offer (these tests are about the form).
 const chatAvailable = vi.fn(async () => false)
 const sendChat = vi.fn(async (..._a: unknown[]) => ({ reply: 'Hi.', proposals: [], model: 'test' }))
@@ -69,6 +71,7 @@ beforeEach(() => {
   listShots.mockClear()
   listDemoShots.mockClear()
   createShot.mockClear()
+  track.mockClear()
   chatAvailable.mockReset()
   sendChat.mockClear()
   chatAvailable.mockResolvedValue(false)
@@ -119,6 +122,17 @@ describe('there is nobody to choose: the shots are the account’s own', () => {
     const sent = createShot.mock.calls[0]![0]
     expect(Object.keys(sent).sort()).toEqual(['game_date', 'made', 'note', 'x', 'y'])
     expect(screen.getByText('Saved shot #99.')).toBeTruthy()
+    // Counted as a shot added by hand: nothing about the shot itself.
+    expect(track).toHaveBeenCalledExactlyOnceWith('shot_added', { via: 'form' })
+  })
+
+  it('turning the demo on is counted once, turning it off is not', async () => {
+    await open()
+    expect(track).not.toHaveBeenCalled()
+    await userEvent.setup().click(demoButton())
+    expect(track).toHaveBeenCalledExactlyOnceWith('demo_opened')
+    await userEvent.setup().click(demoButton())
+    expect(track).toHaveBeenCalledTimes(1)
   })
 
   it('shots of any other name that the list holds are all shown as the account’s', async () => {

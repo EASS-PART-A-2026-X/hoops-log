@@ -101,7 +101,8 @@ export default defineConfig({
         {
           command: `npm run dev -- --host 127.0.0.1 --port ${FRONTEND_PORT} --strictPort`,
           url: BASE_URL,
-          env: { VITE_BACKEND_URL: BACKEND_URL },
+          // The browser tests never send analytics (and block outside hosts), even if .env.local holds a real key.
+          env: { VITE_BACKEND_URL: BACKEND_URL, VITE_PUBLIC_POSTHOG_KEY: '', VITE_PUBLIC_POSTHOG_HOST: '' },
           reuseExistingServer: false,
           timeout: 60_000,
         },

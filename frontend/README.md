@@ -37,6 +37,9 @@ VITE_BACKEND_URL=http://localhost:9000 npm run dev
 
 The backend's CORS list names the address of the page (the frontend, :5173), not the backend's own port, so a different backend port needs no CORS change. Only if you serve the frontend from another address or port must that address be put in the backend's `FRONTEND_ORIGINS` environment variable (comma separated).
 
+### Analytics (optional)
+Off unless `VITE_PUBLIC_POSTHOG_KEY` is set when the app is built (a public project token, never a secret; `VITE_PUBLIC_POSTHOG_HOST` defaults to `https://eu.i.posthog.com`). Copy `.env.example` to `.env.local` (git-ignored) to try it. What is counted, and what never is, is in the main README under [Analytics and privacy](../README.md#analytics-and-privacy). The unit tests and the browser tests force it off.
+
 ## What is in it
 
 - **My log**: the 3D court (heat map, 3D beams or flight paths), the shot list and the add-shot form in a drawer opened by the **Shots** button, "Watch shot" / "Watch session" replays, and a **DEMO** button (made-up shots, read only) with a welcome for an empty log. There is no player to choose: the shots are your account's own, under your username.
