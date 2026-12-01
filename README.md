@@ -186,7 +186,7 @@ Every shot belongs to an account. You sign up with an email, a username and a pa
 **How it works.** `POST /auth/register` and `POST /auth/login` return `{token, user}`. The frontend keeps the token in `localStorage`, sends it as `Authorization: Bearer <token>`, and asks `/auth/me` on load to check it still works. When a request gets a 401, the login screen opens over the app, so a half-typed shot is not lost. The code is in `backend/app/` (`security.py` for passwords, tokens and limits, `deps.py` for the lock, `routers/auth.py` for the routes) and `frontend/src/auth/`.
 
 **Not covered yet.**
-- **HTTPS.** Run locally, the token travels as plain HTTP. A deployed app must sit behind HTTPS, and a section on that comes with the deployment.
+- **HTTPS.** Run locally, the token travels as plain HTTP. A deployed app must sit behind HTTPS: the Render setup in [docs/deploy.md](docs/deploy.md) relies on Render serving every `onrender.com` address over HTTPS (to be confirmed on the first deploy).
 - The email is not verified and there is no password reset (both need an email service).
 - Sign-up says when an email or username is already used, so someone can find out whether an address has an account (login never says which part was wrong). Sign-up is rate-limited to slow that down.
 - A token in `localStorage` can be read by a script injected into the page. React escapes everything it draws, and the browser tests try HTML in names.
