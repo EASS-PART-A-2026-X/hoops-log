@@ -134,9 +134,17 @@ def _git_commit() -> str:
     if commit is None:
         return "unknown"
     # Anything that changes what a run does counts: the prompt and model setup (../app),
-    # the cases and checks (here), the dependencies. Only the results folder is exempt: it
-    # is what a run writes, so its files do not make the code dirty.
-    dirty = _git("status", "--porcelain", "--", "..", ":(exclude)results")
+    # the cases and checks (here), the dependencies. Only the results folder is exempt:
+    # it is what a run writes, so its files do not make the code dirty. (Git-ignored
+    # files, such as a .env, and the environment are NOT seen by this check.)
+    dirty = _git(
+        "status",
+        "--porcelain",
+        "--untracked-files=all",  # whatever a user's git config says
+        "--",
+        "..",
+        ":(exclude)results",
+    )
     return f"{commit}+uncommitted" if dirty else commit
 
 

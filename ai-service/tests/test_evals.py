@@ -428,8 +428,19 @@ def test_a_saved_fake_result_has_no_timing_noise(monkeypatch, tmp_path, capsys):
 
 
 def _repo_like_ours(tmp_path, monkeypatch):
-    """A real git repository shaped like this one, with run_evals looking at it."""
+    """A real git repository shaped like this one, with run_evals looking at it.
+
+    Hermetic: the developer's own git configuration and any GIT_* variables (a hook may
+    set GIT_DIR) must not reach it, or the test would depend on the machine."""
+    import os
     import subprocess
+
+    for name in list(os.environ):
+        if name.startswith("GIT_"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
     def git(*args):
         subprocess.run(
@@ -440,11 +451,14 @@ def _repo_like_ours(tmp_path, monkeypatch):
         )
 
     git("init", "-q")
+    git("config", "commit.gpgsign", "false")
     for path, text in {
         "ai-service/app/agent.py": "INSTRUCTIONS = 'v1'\n",
         "ai-service/evals/cases.py": "CASES = []\n",
         "ai-service/evals/results/old.json": "{}\n",
         "ai-service/tests/test_x.py": "\n",
+        "ai-service/uv.lock": "version = 1\n",
+        "ai-service/pyproject.toml": "[project]\n",
         "frontend/x.ts": "\n",
     }.items():
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
@@ -456,9 +470,11 @@ def _repo_like_ours(tmp_path, monkeypatch):
 
 
 def test_a_clean_tree_gives_the_plain_commit(tmp_path, monkeypatch):
+    import re
+
     _repo_like_ours(tmp_path, monkeypatch)
-    commit = run_evals._git_commit()
-    assert commit and "+uncommitted" not in commit
+    # a real short commit hash: not "unknown", not marked
+    assert re.fullmatch(r"[0-9a-f]{7,}", run_evals._git_commit())
 
 
 @pytest.mark.parametrize(
@@ -467,6 +483,8 @@ def test_a_clean_tree_gives_the_plain_commit(tmp_path, monkeypatch):
         "ai-service/app/agent.py",  # the prompt lives here: the one that mattered
         "ai-service/evals/cases.py",
         "ai-service/tests/test_x.py",
+        "ai-service/uv.lock",  # the dependencies decide a result too
+        "ai-service/pyproject.toml",
     ],
 )
 def test_an_edit_anywhere_in_the_ai_service_makes_the_result_uncommitted(
@@ -477,9 +495,33 @@ def test_an_edit_anywhere_in_the_ai_service_makes_the_result_uncommitted(
     assert run_evals._git_commit().endswith("+uncommitted")
 
 
+def test_a_deleted_file_makes_it_uncommitted(tmp_path, monkeypatch):
+    _repo_like_ours(tmp_path, monkeypatch)
+    (tmp_path / "ai-service/app/agent.py").unlink()
+    assert run_evals._git_commit().endswith("+uncommitted")
+
+
+def test_a_renamed_file_makes_it_uncommitted(tmp_path, monkeypatch):
+    _repo_like_ours(tmp_path, monkeypatch)
+    (tmp_path / "ai-service/app/agent.py").rename(tmp_path / "ai-service/app/old.py")
+    assert run_evals._git_commit().endswith("+uncommitted")
+
+
 def test_a_new_file_in_the_ai_service_makes_it_uncommitted(tmp_path, monkeypatch):
     _repo_like_ours(tmp_path, monkeypatch)
     (tmp_path / "ai-service/app/new_prompt.py").write_text("x = 1\n")
+    assert run_evals._git_commit().endswith("+uncommitted")
+
+
+def test_a_new_file_in_a_new_folder_counts_even_if_git_hides_untracked_files(
+    tmp_path, monkeypatch
+):
+    repo = _repo_like_ours(tmp_path, monkeypatch)
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "status.showUntrackedFiles")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "no")  # a user setting that hides them
+    (repo / "ai-service/app/sub").mkdir()
+    (repo / "ai-service/app/sub/prompt.py").write_text("x = 1\n")
     assert run_evals._git_commit().endswith("+uncommitted")
 
 
@@ -489,19 +531,6 @@ def test_what_a_run_writes_and_other_folders_do_not_count(tmp_path, monkeypatch)
     (tmp_path / "ai-service/evals/results/old.json").write_text('{"a": 1}\n')
     (tmp_path / "frontend/x.ts").write_text("changed\n")  # not this service
     assert not run_evals._git_commit().endswith("+uncommitted")
-
-
-def test_the_results_folder_does_not_make_the_code_count_as_uncommitted(monkeypatch):
-    seen = []
-
-    def fake_git(*args):
-        seen.append(args)
-        return "abc1234" if args[0] == "rev-parse" else ""
-
-    monkeypatch.setattr(run_evals, "_git", fake_git)
-    assert run_evals._git_commit() == "abc1234"
-    status = next(args for args in seen if args[0] == "status")
-    assert ":(exclude)results" in status
 
 
 def test_a_real_model_is_labelled_real(monkeypatch):
