@@ -1,0 +1,79 @@
+# Render Blueprint: the whole app on Render's free plans.
+#   frontend    static site (React build)            hoops-log
+#   backend     Docker web service (FastAPI)         hoops-log-backend   -> Neon Postgres
+#   ai-service  Docker web service (Pydantic AI)     hoops-log-ai        -> Groq
+# Steps and what each value is: docs/deploy.md. Values marked `sync: false` are asked for
+# when the Blueprint is first applied; none of them is stored in this file.
+# NOTE: free web services sleep after 15 minutes without traffic and take about a minute to wake.
+# The region is Frankfurt (EU), like the Neon database and the PostHog project.
+
+services:
+  - type: web
+    name: hoops-log-backend
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    autoDeploy: false # deploy on purpose (Manual Deploy), not on every push
+    envVars:
+      - key: DATABASE_URL # Neon's DIRECT connection string (holds the password)
+        sync: false
+      - key: FRONTEND_ORIGINS # the frontend's address, e.g. https://hoops-log.onrender.com
+        sync: false
+      - key: AI_SERVICE_URL # the AI service's address, e.g. https://hoops-log-ai.onrender.com
+        sync: false
+      - key: AI_SERVICE_TOKEN # the same value as on the AI service
+        sync: false
+      - key: AI_RATE_LIMIT
+        value: "10"
+      # Behind the host's proxy every visitor looks like one address, so these three limits
+      # are shared by everybody (docs/deploy.md); the failed-login limit is per account.
+      - key: LOGIN_ATTEMPTS
+        value: "120"
+      - key: REGISTER_ATTEMPTS
+        value: "30"
+      - key: LOGIN_FAILURES
+        value: "8"
+
+  - type: web
+    name: hoops-log-ai
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./ai-service/Dockerfile
+    dockerContext: ./ai-service
+    healthCheckPath: /health
+    autoDeploy: false
+    envVars:
+      - key: AI_MODEL
+        value: groq:openai/gpt-oss-120b
+      - key: GROQ_API_KEY # a secret: only here, never in Git
+        sync: false
+      - key: AI_SERVICE_TOKEN # the same value as on the backend
+        sync: false
+
+  - type: web
+    name: hoops-log
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npm run build
+    staticPublishPath: dist
+    autoDeploy: false
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: VITE_BACKEND_URL # read at BUILD time: change it, then deploy the site again
+        sync: false
+      - key: VITE_PUBLIC_POSTHOG_KEY # the public PostHog project token (not a secret)
+        sync: false
+      - key: VITE_PUBLIC_POSTHOG_HOST
+        value: https://eu.i.posthog.com
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin

@@ -91,6 +91,9 @@ docker compose up --build
 - **Ports.** Set `BACKEND_PORT` or `FRONTEND_PORT` to move a service on your machine (everything is published on `127.0.0.1` only; the frontend follows `BACKEND_PORT` by itself). The browser app only works on its default ports, because the backend's CORS list names `localhost:5173`.
 - **Check it.** `python3 scripts/compose_check.py` builds the stack on spare ports and checks health, the frontend (and that its bundle points at the backend), CORS, persistence, and the AI service being stopped and restarted (about a minute). `scripts/ci.sh --docker` runs it too.
 
+### On the internet, for free
+`render.yaml` describes the three services for Render (free plans), with Neon Postgres for the data and Groq for the model; [docs/deploy.md](docs/deploy.md) has the steps, the values you need and what is still to be confirmed on the first deploy. The Docker images listen on `PORT` when a host sets it.
+
 ## The app
 Screenshots use generated demo shots, not real games.
 
