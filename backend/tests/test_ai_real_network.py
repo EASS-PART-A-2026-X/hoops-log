@@ -225,10 +225,11 @@ def live_backend(client, monkeypatch) -> Iterator[str]:
 
 
 def test_while_the_ai_service_hangs_plain_shot_logging_still_answers(
-    live_backend, monkeypatch
+    live_backend, client, monkeypatch
 ):
     monkeypatch.setattr(ai, "READ_TIMEOUT_SECONDS", 2.0)  # long enough to overlap
-    shot = {"player": "Yuly", "x": 25, "y": 6, "made": True}
+    shot = {"x": 25, "y": 6, "made": True}
+    login = {"Authorization": client.headers["Authorization"]}
     with fake_ai_service(silent) as service:
         monkeypatch.setenv("AI_SERVICE_URL", service.url)
         chat: dict[str, httpx.Response | httpx.HTTPError] = {}
@@ -236,7 +237,7 @@ def test_while_the_ai_service_hangs_plain_shot_logging_still_answers(
         def ask_deni() -> None:
             try:
                 chat["reply"] = httpx.post(
-                    f"{live_backend}/chat", json=BODY, timeout=10
+                    f"{live_backend}/chat", json=BODY, headers=login, timeout=10
                 )
             except httpx.HTTPError as error:  # shown by the assert below, not swallowed
                 chat["reply"] = error
@@ -250,8 +251,10 @@ def test_while_the_ai_service_hangs_plain_shot_logging_still_answers(
 
         # If a slow AI call held the backend's one event loop, these two would wait for
         # it and the chat call would be over by the time they return.
-        created = httpx.post(f"{live_backend}/shots", json=shot, timeout=10)
-        listed = httpx.get(f"{live_backend}/shots", timeout=10)
+        created = httpx.post(
+            f"{live_backend}/shots", json=shot, headers=login, timeout=10
+        )
+        listed = httpx.get(f"{live_backend}/shots", headers=login, timeout=10)
         still_waiting = worker.is_alive()
         worker.join(timeout=10)
 

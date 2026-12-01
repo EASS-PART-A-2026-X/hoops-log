@@ -51,6 +51,7 @@ test.describe('Deni in the corner', () => {
   test('greets an empty log by telling you to add a shot, and the caption can be dismissed from the keyboard', async ({ page }) => {
     await openApp(page)
     await expect(caption(page)).toContainText('Your log is empty')
+    await expect(caption(page)).toContainText('press Demo')
     const bubble = page.locator('.coach-bubble')
     await expect(bubble).toBeVisible()
     await bubble.getByRole('button', { name: 'Dismiss' }).focus()
@@ -59,22 +60,22 @@ test.describe('Deni in the corner', () => {
   })
 
   test('greets a log with the real number of shots and the rank', async ({ page, api }) => {
-    await api.seed(makeShots('Yuly', 14, { seed: 51 }))
+    await api.seed(makeShots(14, { seed: 51 }))
     await openApp(page)
-    await expect(caption(page)).toContainText(/Welcome back, Yuly\. 14 shots logged/)
+    await expect(caption(page)).toContainText(/Welcome back, e2e-runner\. 14 shots logged/)
   })
 
   test('reacts to a saved shot, and to the 25th shot with a milestone', async ({ page, api }) => {
-    await api.seed(makeShots('Yuly', 24, { seed: 52 }))
+    await api.seed(makeShots(24, { seed: 52 }))
     await openApp(page)
     await expect(caption(page)).toContainText('24 shots logged')
-    await addShotViaForm(page, { player: 'Yuly', x: 25, y: 6, made: true })
+    await addShotViaForm(page, { x: 25, y: 6, made: true })
     await expect(notice(page)).toContainText('Saved shot')
     await expect(caption(page)).toContainText(/Shot number 25/, { timeout: 15_000 })
   })
 
   test('says something about the page the first time you open it', async ({ page, api }) => {
-    await api.seed(makeShots('Yuly', 10, { seed: 53 }))
+    await api.seed(makeShots(10, { seed: 53 }))
     await openApp(page)
     const before = await caption(page).innerText()
     await page.getByRole('navigation', { name: 'Pages' }).getByRole('button', { name: 'vs NBA' }).click()
@@ -129,14 +130,14 @@ test.describe('Deni’s big view', () => {
     await expect(dialog(page)).toHaveCount(0)
   })
 
-  test('answers with the real numbers from your log', async ({ page, api }) => {
-    const rows = await api.seed(makeShots('Yuly', 30, { seed: 54, makeRate: 0.6 }))
+  test('answers with the real numbers from your log', async ({ page, api, account }) => {
+    const rows = await api.seed(makeShots(30, { seed: 54, makeRate: 0.6 }))
     const made = rows.filter((r) => r.made).length
     await openApp(page)
     await face(page).click()
     await talk(page, 'How am I doing?')
     // The app worked the numbers out and sent them; the stand-in AI repeats them, and he says them.
-    await expect(caption(page)).toContainText(`You have made ${made} of ${rows.length} for Yuly.`)
+    await expect(caption(page)).toContainText(`You have made ${made} of ${rows.length} for ${account.username}.`)
   })
 
   test('with an empty log nothing is sent for him to invent numbers from', async ({ page }) => {
@@ -239,7 +240,7 @@ test.describe('Deni’s voice', () => {
 
   test('speaks the caption through the browser voice once you have clicked, and the switch turns it off for good', async ({ page, api }) => {
     await stubSpeech(page)
-    await api.seed(makeShots('Yuly', 20, { seed: 61 }))
+    await api.seed(makeShots(20, { seed: 61 }))
     await openApp(page)
     await face(page).click()
     await talk(page, 'How am I doing?')

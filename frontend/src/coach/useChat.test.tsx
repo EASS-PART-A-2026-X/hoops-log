@@ -48,7 +48,7 @@ function setup(over: { shots?: MapShot[]; player?: string } = {}) {
     shots,
     player: 'Yuly',
     say: vi.fn(),
-    onCreate: vi.fn(async (input: ShotInput): Promise<Shot> => ({ ...input, id: ++id, zone: 'paint', shot_type: '2PT' })),
+    onCreate: vi.fn(async (input: ShotInput): Promise<Shot> => ({ ...input, player: 'Yuly', id: ++id, zone: 'paint', shot_type: '2PT' })),
     onSaved: vi.fn(async (_saved: Shot[]) => {}),
     onOutcome: vi.fn(),
     ...over,
@@ -71,7 +71,7 @@ describe('sending a message', () => {
     chatCall.mockResolvedValue(answer())
     const { send } = setup()
     await send('how am I doing?')
-    expect(chatCall).toHaveBeenCalledWith([{ role: 'user', text: 'how am I doing?' }], buildStats(shots, 'Yuly'), today(), expect.any(AbortSignal), 'Yuly')
+    expect(chatCall).toHaveBeenCalledWith([{ role: 'user', text: 'how am I doing?' }], buildStats(shots, 'Yuly'), today(), expect.any(AbortSignal))
   })
 
   it('shows the message and Deni\'s reply, makes him say it, and reports that the AI answered', async () => {
@@ -304,7 +304,7 @@ describe('saving the shots he proposed', () => {
     const { result, props, messageId } = await proposed()
     await act(async () => result.current.save(messageId, 0))
     expect(props.onCreate).toHaveBeenCalledTimes(1)
-    expect(props.onCreate).toHaveBeenCalledWith({ player: 'Yuly', x: 47.5, y: 3, made: true, game_date: '2026-11-19', note: 'caught and shot' })
+    expect(props.onCreate).toHaveBeenCalledWith({ x: 47.5, y: 3, made: true, game_date: '2026-11-19', note: 'caught and shot' })
     expect(props.onSaved).toHaveBeenCalledTimes(1)
     expect(props.onSaved.mock.calls[0]![0]).toEqual([expect.objectContaining({ id: 1, x: 47.5 })])
     expect(result.current.messages[1]!.cards![0]!.status).toBe('saved')
@@ -403,54 +403,25 @@ describe('saving the shots he proposed', () => {
   })
 })
 
-describe('a new log with no player chosen yet', () => {
-  it('cannot save until a name is typed, then saves under that name', async () => {
+describe('whose shots are saved', () => {
+  it('cannot save before the account is known', async () => {
     chatCall.mockResolvedValue(answer('Got it.', [corner]))
     const { result, props, send } = setup({ shots: [], player: '' })
     await send('hit one from the right corner')
-    const id = result.current.messages[1]!.id
     expect(result.current.savingFor).toBe('')
-    await act(async () => result.current.save(id, 0))
+    await act(async () => result.current.save(result.current.messages[1]!.id, 0))
     expect(props.onCreate).not.toHaveBeenCalled()
-    act(() => result.current.setTypedPlayer('  Noam  '))
-    expect(result.current.typedPlayer).toBe('  Noam  ') // what the box shows is not trimmed
-    expect(result.current.savingFor).toBe('Noam')
-    await act(async () => result.current.save(id, 0))
-    expect(props.onCreate).toHaveBeenCalledWith(expect.objectContaining({ player: 'Noam' }))
   })
 
-  it('carries the conversation over to the name once a shot is saved under it', async () => {
-    chatCall.mockResolvedValue(answer('Got it.', [corner]))
-    const { result, rerender, props, send } = setup({ shots: [], player: '' })
-    await send('hit one from the right corner')
-    act(() => result.current.setTypedPlayer('Noam'))
-    await act(async () => result.current.save(result.current.messages[1]!.id, 0))
-    // The app now shows Noam, so the chat of Noam must hold what was said before.
-    rerender({ ...props, player: 'Noam' })
-    expect(result.current.messages.map((m) => m.text)).toEqual(['hit one from the right corner', 'Got it.'])
-    rerender({ ...props, player: '' })
-    expect(result.current.messages).toEqual([])
-  })
-
-  it('does not move the chat when the shot did not save', async () => {
-    chatCall.mockResolvedValue(answer('Got it.', [corner]))
-    const { result, rerender, props, send } = setup({ shots: [], player: '' })
-    await send('hit one')
-    act(() => result.current.setTypedPlayer('Noam'))
-    props.onCreate.mockImplementationOnce(() => Promise.reject(new Error('boom')))
-    await act(async () => result.current.save(result.current.messages[1]!.id, 0))
-    rerender({ ...props, player: 'Noam' })
-    expect(result.current.messages).toEqual([])
-  })
-
-  it('does not rename a chat that already belongs to a player', async () => {
+  it('saves without any name: the server uses the logged-in account', async () => {
     chatCall.mockResolvedValue(answer('Got it.', [corner]))
     const { result, props, send } = setup()
     await send('hit one')
-    act(() => result.current.setTypedPlayer('Someone else')) // only used when no player is chosen
     expect(result.current.savingFor).toBe('Yuly')
     await act(async () => result.current.save(result.current.messages[1]!.id, 0))
-    expect(props.onCreate).toHaveBeenCalledWith(expect.objectContaining({ player: 'Yuly' }))
+    const input = props.onCreate.mock.calls[0]![0]
+    expect(input).not.toHaveProperty('player')
+    expect(input).toMatchObject({ x: corner.x, y: corner.y, made: corner.made })
   })
 })
 
@@ -464,7 +435,7 @@ describe('the saved conversation', () => {
     ])
     const { result } = setup()
     await flush()
-    expect(historyCall).toHaveBeenCalledWith('Yuly')
+    expect(historyCall).toHaveBeenCalledTimes(1)
     expect(result.current.messages.map((m) => [m.role, m.text])).toEqual([
       ['user', 'yesterday I hit one'],
       ['deni', 'Nice.'],
@@ -479,7 +450,6 @@ describe('the saved conversation', () => {
     expect(historyCall).toHaveBeenCalledTimes(1)
     rerender({ ...props, player: 'Noam' })
     await flush()
-    expect(historyCall).toHaveBeenLastCalledWith('Noam')
     expect(historyCall).toHaveBeenCalledTimes(2)
   })
 
@@ -523,7 +493,7 @@ describe('the saved conversation', () => {
     rerender({ ...props, player: 'Noam' })
     rerender({ ...props, player: 'Yuly' })
     await flush()
-    expect(historyCall.mock.calls.filter(([who]) => who === 'Yuly')).toHaveLength(2)
+    expect(historyCall).toHaveBeenCalledTimes(3) // Yuly, Noam, and Yuly again because the first try failed
   })
 
   it('Start over clears the chat and asks the backend to forget it', async () => {
@@ -532,7 +502,7 @@ describe('the saved conversation', () => {
     await flush()
     act(() => result.current.reset())
     expect(result.current.messages).toEqual([])
-    expect(forgetCall).toHaveBeenCalledWith('Yuly')
+    expect(forgetCall).toHaveBeenCalledTimes(1)
   })
 
   it('Start over also drops a saved conversation that arrives late', async () => {
@@ -560,12 +530,5 @@ describe('the saved conversation', () => {
     const { result } = setup({ player: '' })
     act(() => result.current.reset())
     expect(forgetCall).not.toHaveBeenCalled()
-  })
-
-  it('a message from a new log (no player) is not saved by the backend', async () => {
-    chatCall.mockResolvedValue(answer())
-    const { send } = setup({ player: '' })
-    await send('hi')
-    expect(chatCall.mock.calls[0]![4]).toBe('') // sendChat leaves an empty player out (see api.history.test.ts)
   })
 })

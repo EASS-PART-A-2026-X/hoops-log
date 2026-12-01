@@ -1,49 +1,31 @@
 import logging
-from typing import Annotated, Literal
+from typing import Literal
 
-from fastapi import APIRouter, Query
-from pydantic import AfterValidator, BaseModel, Field
+from fastapi import APIRouter
+from pydantic import BaseModel
 from sqlmodel import Session, col, delete, select
 
 from app.db import SessionDep
-from app.models import ChatLine, printable_text
+from app.deps import CurrentUser
+from app.models import ChatLine
 
 log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/chat/history", tags=["chat"])
 
-# The newest lines kept for one player. Older ones are dropped when new ones come in,
+# The newest lines kept for one account. Older ones are dropped when new ones come in,
 # so the table cannot grow without end.
 KEEP_LINES = 100
 
 
-def _a_name(value: str) -> str:
-    """A real name: not only spaces, nothing that cannot be stored. Returned trimmed."""
-    value = value.strip()
-    if value == "":
-        raise ValueError("the player's name cannot be empty")
-    return printable_text(value)
-
-
-# The same rule for the query of /chat/history and the `player` of POST /chat.
-HistoryPlayer = Annotated[
-    str, Field(min_length=1, max_length=50), AfterValidator(_a_name)
-]
-PlayerQuery = Annotated[HistoryPlayer, Query()]
-
 # Start over must beat a chat that was already on its way: each Start over leaves a new
-# marker for the player, and a chat saves only if the marker is still the one it saw
+# marker for the account, and a chat saves only if the marker is still the one it saw
 # when it began. (In memory: right for one server process, which is how this app runs.)
 _started_over: dict[str, object] = {}
 
 
-def generation_of(player: str) -> object | None:
-    return _started_over.get(key_of(player))
-
-
-def key_of(player: str) -> str:
-    """ "Yuly" and "yuly" are one player, like everywhere else (see chart.py)."""
-    return player.strip().casefold()
+def generation_of(key: str) -> object | None:
+    return _started_over.get(key)
 
 
 class HistoryLine(BaseModel):
@@ -58,10 +40,10 @@ class History(BaseModel):
 @router.get(
     "",
     response_model=History,
-    summary="The saved conversation with Deni for one player, oldest first",
+    summary="The saved conversation with Deni of the logged-in account, oldest first",
 )
-def get_history(player: PlayerQuery, session: SessionDep) -> History:
-    key = key_of(player)
+def get_history(user: CurrentUser, session: SessionDep) -> History:
+    key = user.username_key
     rows = session.exec(
         select(ChatLine)
         .where(ChatLine.player_key == key)
@@ -76,18 +58,18 @@ def get_history(player: PlayerQuery, session: SessionDep) -> History:
 @router.delete(
     "",
     status_code=204,
-    summary="Start over: forget the saved conversation of one player",
+    summary="Start over: forget the saved conversation of the logged-in account",
 )
-def start_over(player: PlayerQuery, session: SessionDep) -> None:
-    key = key_of(player)
+def start_over(user: CurrentUser, session: SessionDep) -> None:
+    key = user.username_key
     _started_over[key] = object()
     session.exec(delete(ChatLine).where(ChatLine.player_key == key))  # type: ignore[arg-type]
     session.commit()
 
 
-def remember(session: Session, player: str, lines: list[HistoryLine]) -> None:
-    """Save new lines for a player and keep only the newest KEEP_LINES."""
-    key = key_of(player)
+def remember(session: Session, key: str, lines: list[HistoryLine]) -> None:
+    """Save new lines for an account (its username_key) and keep only the newest
+    KEEP_LINES."""
     for line in lines:
         session.add(ChatLine(player_key=key, role=line.role, text=line.text))
     session.commit()

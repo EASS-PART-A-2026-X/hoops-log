@@ -29,8 +29,6 @@ function stubChat(over: Partial<ChatApi> = {}): ChatApi {
     messages: [],
     thinking: false,
     savingFor: 'Yuly',
-    typedPlayer: '',
-    setTypedPlayer: vi.fn(),
     send: vi.fn(async () => {}),
     cancel: vi.fn(),
     reset: vi.fn(),
@@ -40,8 +38,8 @@ function stubChat(over: Partial<ChatApi> = {}): ChatApi {
     ...over,
   }
 }
-const panel = (chat: ChatApi, props: { aiAvailable?: boolean | null; player?: string } = {}) =>
-  render(<ChatPanel chat={chat} aiAvailable={props.aiAvailable === undefined ? true : props.aiAvailable} player={props.player ?? 'Yuly'} />)
+const panel = (chat: ChatApi, props: { aiAvailable?: boolean | null } = {}) =>
+  render(<ChatPanel chat={chat} aiAvailable={props.aiAvailable === undefined ? true : props.aiAvailable} />)
 const box = () => screen.getByRole('textbox', { name: 'Message to Deni' }) as HTMLTextAreaElement
 const message = (over: Partial<ChatMessage>): ChatMessage => ({ id: 1, role: 'deni', text: 'Hello', ...over })
 const card = (over: Partial<Card> = {}): Card => ({ shot: corner, status: 'pending', ...over })
@@ -197,9 +195,9 @@ describe('while he is thinking', () => {
       const view = panel(stubChat({ thinking: true }))
       act(() => void vi.advanceTimersByTime(11_000))
       expect(screen.getByText(/Taking longer than usual/)).toBeTruthy()
-      view.rerender(<ChatPanel chat={stubChat({ thinking: false })} aiAvailable player="Yuly" />)
+      view.rerender(<ChatPanel chat={stubChat({ thinking: false })} aiAvailable />)
       expect(screen.queryByRole('status')).toBeNull()
-      view.rerender(<ChatPanel chat={stubChat({ thinking: true })} aiAvailable player="Yuly" />)
+      view.rerender(<ChatPanel chat={stubChat({ thinking: true })} aiAvailable />)
       expect(screen.queryByText(/Taking longer than usual/)).toBeNull()
     } finally {
       vi.useRealTimers()
@@ -333,38 +331,18 @@ describe('the shots he understood', () => {
   })
 })
 
-describe('a new log with no player yet', () => {
-  it('asks for a name, which the shots are saved under', async () => {
-    const chat = stubChat({ savingFor: '' })
-    panel(chat, { player: '' })
-    await userEvent.type(screen.getByLabelText('Save my shots under the name'), 'N')
-    expect(chat.setTypedPlayer).toHaveBeenCalledWith('N')
-  })
-
-  it('shows the name as typed, spaces and all, so a two-word name can be written', async () => {
-    const chat = stubChat({ savingFor: 'Noam', typedPlayer: 'Noam ' })
-    panel(chat, { player: '' })
-    expect((screen.getByLabelText('Save my shots under the name') as HTMLInputElement).value).toBe('Noam ')
-  })
-
-  it('cannot save until there is a name, and says why', () => {
+describe('before the account is known', () => {
+  it('cannot save until the app knows whose shots these are', () => {
     const chat = stubChat({ savingFor: '', messages: [message({ cards: [card(), card({ shot: elbow })] })] })
-    panel(chat, { player: '' })
-    expect(screen.getByText(/Type your name below the chat/)).toBeTruthy()
+    panel(chat)
     expect((screen.getByRole('button', { name: 'Save shot 1' }) as HTMLButtonElement).disabled).toBe(true)
     expect((screen.getByRole('button', { name: 'Save all (2)' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
-  it('can save once the name is there', () => {
-    const chat = stubChat({ savingFor: 'Noam', messages: [message({ cards: [card()] })] })
-    panel(chat, { player: '' })
-    expect(screen.queryByText(/Type your name below the chat/)).toBeNull()
-    expect((screen.getByRole('button', { name: 'Save shot 1' }) as HTMLButtonElement).disabled).toBe(false)
-  })
-
-  it('does not ask for a name when a player is chosen', () => {
+  it('never asks for a name: the logged-in account is the player', () => {
     panel(stubChat())
     expect(screen.queryByLabelText('Save my shots under the name')).toBeNull()
+    expect((screen.queryByRole('button', { name: 'Save shot 1' }) as HTMLButtonElement | null)?.disabled ?? false).toBe(false)
   })
 })
 

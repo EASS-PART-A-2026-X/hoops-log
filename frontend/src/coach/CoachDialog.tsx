@@ -2,7 +2,6 @@ import { Suspense, lazy, useEffect, useRef, useSyncExternalStore } from 'react'
 import type { RefObject } from 'react'
 import ChatPanel from './ChatPanel'
 import { POKE_SPAM, poke } from './lines'
-import type { AnswerContext } from './lines'
 import { isVoiceOn, setVoiceOn, speechSupported, subscribeVoice } from './speech'
 import type { CoachApi } from './useCoach'
 import type { ChatApi } from './useChat'
@@ -22,7 +21,6 @@ interface Props {
   chat: ChatApi
   /** Is his AI helper there? null = not known yet, false = offline. */
   aiAvailable: boolean | null
-  context: AnswerContext
   onClose: () => void
   /** Where focus goes when the dialog closes (his face in the corner). Named, because not every browser focuses a clicked button. */
   returnTo: RefObject<HTMLElement | null>
@@ -33,7 +31,7 @@ interface Props {
  * shots are added (he proposes them, you press Save) and where you ask about your numbers; his written lines
  * answer the questions about the app, and everything when his AI helper is offline.
  */
-export default function CoachDialog({ coach, chat, aiAvailable, context, onClose, returnTo }: Props) {
+export default function CoachDialog({ coach, chat, aiAvailable, onClose, returnTo }: Props) {
   const { said, talking, visible, say } = coach
   const bodyRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -140,7 +138,7 @@ export default function CoachDialog({ coach, chat, aiAvailable, context, onClose
               <span className="sr-only">Close the coach</span>
             </button>
           </header>
-          <ChatPanel chat={chat} aiAvailable={aiAvailable} player={context.shooter} />
+          <ChatPanel chat={chat} aiAvailable={aiAvailable} />
           <details className="coach-about">
             <summary>About Deni</summary>
             <p className="coach-note">

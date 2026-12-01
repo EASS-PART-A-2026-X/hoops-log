@@ -7,7 +7,6 @@ import { BACKEND_URL, BASE_URL, assertSafeBackend, assertSafeFrontend } from './
 // ---------------------------------------------------------------------------------------------
 
 export interface ShotInput {
-  player: string
   x: number
   y: number
   made: boolean
@@ -16,6 +15,8 @@ export interface ShotInput {
 }
 export interface ShotRow extends ShotInput {
   id: number
+  /** The account's username: the server fills it in. */
+  player: string
   game_date: string
   zone: string
   shot_type: '2PT' | '3PT'
@@ -56,24 +57,24 @@ export class Api {
 
   async clear(): Promise<void> {
     const rows = await this.list()
-    // A player's saved conversation goes with them (a chat only exists for a player who has shots), so a test
-    // never starts with the talk of an earlier one.
-    for (const player of new Set(rows.map((shot) => shot.player))) await this.forget(player)
+    // The saved conversation with Deni belongs to the account, which every test shares: a test never starts with
+    // the talk of an earlier one.
+    await this.forget()
     for (const shot of rows) {
       await this.remove(shot.id)
     }
   }
 
-  /** The saved conversation with Deni for one player. */
-  async history(player: string): Promise<{ role: string; text: string }[]> {
-    const res = await this.request.get(`${BACKEND_URL}/chat/history`, { params: { player } })
+  /** The saved conversation with Deni of the test account. */
+  async history(): Promise<{ role: string; text: string }[]> {
+    const res = await this.request.get(`${BACKEND_URL}/chat/history`)
     expect(res.status()).toBe(200)
     return ((await res.json()) as { lines: { role: string; text: string }[] }).lines
   }
 
-  async forget(player: string): Promise<void> {
-    const res = await this.request.delete(`${BACKEND_URL}/chat/history`, { params: { player } })
-    expect(res.status(), `forgetting the chat of ${player}`).toBe(204)
+  async forget(): Promise<void> {
+    const res = await this.request.delete(`${BACKEND_URL}/chat/history`)
+    expect(res.status(), 'forgetting the chat').toBe(204)
   }
 }
 
@@ -113,15 +114,14 @@ export function dayString(daysAgo = 0): string {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
 }
 
-/** `count` repeatable shots for one player over the last weeks, spread over every area of the court. */
-export function makeShots(player: string, count: number, opts: { seed?: number; makeRate?: number } = {}): ShotInput[] {
+/** `count` repeatable shots over the last weeks, spread over every area of the court. */
+export function makeShots(count: number, opts: { seed?: number; makeRate?: number } = {}): ShotInput[] {
   const next = rng(opts.seed ?? 1)
   const rate = opts.makeRate ?? 0.5
   return Array.from({ length: count }, (_, i) => {
     const [x, y] = SPOTS[Math.floor(next() * SPOTS.length)]!
     const jitter = () => Math.round((next() - 0.5) * 20) / 10 // up to a foot either way, one decimal
     return {
-      player,
       x: Math.min(50, Math.max(0, Math.round((x + jitter()) * 10) / 10)),
       y: Math.min(47, Math.max(0, Math.round((y + jitter()) * 10) / 10)),
       made: next() < rate,
@@ -178,8 +178,36 @@ export class Guard {
   }
 }
 
+/** The one account every test is logged in as (made once per run). Tests about accounts make their own. */
+export const E2E_PASSWORD = 'e2e runner password 1'
+
+export interface Account {
+  token: string
+  id: number
+  username: string
+}
+
+/** Make an account over HTTP, or log in to it when it already exists (a backend that was not started fresh). */
+export async function makeAccount(request: APIRequestContext, username: string, password = E2E_PASSWORD): Promise<Account & { email: string; password: string }> {
+  const email = `${username.toLowerCase()}@example.com`
+  const made = await request.post(`${BACKEND_URL}/auth/register`, { data: { email, username, password, password_confirm: password } })
+  const res = made.status() === 409 ? await request.post(`${BACKEND_URL}/auth/login`, { data: { login: username, password } }) : made
+  expect(res.ok(), `making the account ${username}: ${await res.text()}`).toBe(true)
+  const body = (await res.json()) as { token: string; user: { id: number; username: string } }
+  return { token: body.token, id: body.user.id, username: body.user.username, email, password }
+}
+
+/** A name nobody used before (usernames are 3 to 30 letters, digits, _ . -). */
+export const uniqueName = (prefix = 'u'): string => `${prefix}${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`
+
 interface Fixtures {
   api: Api
+  /** Every request to the backend that is not the browser's (the api helper and `request`) carries this account's token. */
+  account: Account
+  /** A request context with no token at all: what a stranger can do. */
+  anonRequest: APIRequestContext
+  /** The browser starts logged in as `account`, unless a test turns this off (to see the login screen). */
+  loggedIn: boolean
   guard: Guard
   /** The title screen is skipped unless a test turns this off. */
   seenTitle: boolean
@@ -193,8 +221,40 @@ interface Fixtures {
   aiHelper: boolean
 }
 
-export const test = base.extend<Fixtures>({
+interface WorkerFixtures {
+  runAccount: Account
+}
+
+export const test = base.extend<Fixtures, WorkerFixtures>({
+  loggedIn: [true, { option: true }],
   seenTitle: [true, { option: true }],
+
+  // One account for the whole run. A new account starts with no shots, and every test clears its own anyway.
+  runAccount: [
+    // oxlint-disable-next-line no-empty-pattern
+    async ({ playwright }, provide) => {
+      assertSafeBackend()
+      const context = await playwright.request.newContext()
+      const made = await makeAccount(context, 'e2e-runner')
+      await context.dispose()
+      await provide({ token: made.token, id: made.id, username: made.username })
+    },
+    { scope: 'worker' },
+  ],
+  account: async ({ runAccount }, provide) => {
+    await provide(runAccount)
+  },
+  // The built-in `request` is replaced: same thing, but logged in as the account.
+  request: async ({ playwright, account }, provide) => {
+    const context = await playwright.request.newContext({ extraHTTPHeaders: { Authorization: `Bearer ${account.token}` } })
+    await provide(context)
+    await context.dispose()
+  },
+  anonRequest: async ({ playwright }, provide) => {
+    const context = await playwright.request.newContext()
+    await provide(context)
+    await context.dispose()
+  },
   quiet: [true, { option: true }],
   aiHelper: [false, { option: true }],
 
@@ -216,12 +276,17 @@ export const test = base.extend<Fixtures>({
     { auto: true },
   ],
 
-  page: async ({ page, guard, seenTitle, quiet, aiHelper }, provide) => {
+  page: async ({ page, guard, seenTitle, quiet, loggedIn, account, aiHelper }, provide) => {
     assertSafeBackend()
     assertSafeFrontend()
     await page.addInitScript(
-      ({ seenTitle, quiet }) => {
+      ({ seenTitle, quiet, token }) => {
         try {
+          if (token && !window.sessionStorage.getItem('e2e-token-set')) {
+            // Only the first load of a tab: a test that logs out (or whose login ends) must not be logged in again by a reload.
+            window.localStorage.setItem('hoops-token', token)
+            window.sessionStorage.setItem('e2e-token-set', '1')
+          }
           if (seenTitle) window.sessionStorage.setItem('hoops-title-seen', '1')
           if (quiet) {
             window.localStorage.setItem('coach-chatter', '0')
@@ -232,7 +297,7 @@ export const test = base.extend<Fixtures>({
           /* storage blocked: the app copes with that too */
         }
       },
-      { seenTitle, quiet },
+      { seenTitle, quiet, token: loggedIn ? account.token : '' },
     )
 
     let lastNavigation = 0
@@ -303,7 +368,7 @@ export const test = base.extend<Fixtures>({
       const cors = {
         'access-control-allow-origin': '*',
         'access-control-allow-methods': 'GET,POST,PATCH,DELETE,OPTIONS',
-        'access-control-allow-headers': '*',
+        'access-control-allow-headers': 'content-type, authorization',
       }
       if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors })
       const response = await route.fetch()
@@ -358,9 +423,8 @@ export async function closeDrawer(page: Page): Promise<void> {
 /** Fill in the add-a-shot form (the drawer must be showing it) and press the button. */
 export async function fillShotForm(
   scope: Locator,
-  shot: { player?: string; date?: string; x: number | string; y: number | string; made?: boolean; note?: string },
+  shot: { date?: string; x: number | string; y: number | string; made?: boolean; note?: string },
 ): Promise<void> {
-  if (shot.player !== undefined) await scope.getByLabel('Player').fill(shot.player)
   if (shot.date !== undefined) await scope.getByLabel('Game date').fill(shot.date)
   await scope.getByLabel(/^X \(/).fill(String(shot.x))
   await scope.getByLabel(/^Y \(/).fill(String(shot.y))
@@ -379,7 +443,7 @@ export async function addShotViaForm(page: Page, shot: Parameters<typeof fillSho
 export const kpi = (page: Page, label: 'FIELD GOAL' | 'THREE POINT' | 'SHOTS' | 'HOTTEST ZONE'): Locator =>
   page.locator('.kpi').filter({ hasText: label }).locator('.kpi-value')
 
-/** The notice under the top bar ("Saved shot #3 for Yuly."). */
+/** The notice under the top bar ("Saved shot #3."). */
 export const notice = (page: Page): Locator => page.locator('.notice-slot')
 
 /** One row of the shot list, found by something it says (a note, "#12"). */

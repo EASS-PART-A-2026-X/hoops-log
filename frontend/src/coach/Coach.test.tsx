@@ -26,7 +26,7 @@ const shots = [1, 2, 3, 4, 5, 6].map((id) => ({ id, player: 'A', made: true, zon
 function Harness({ onOpenChange }: { onOpenChange?: (open: boolean) => void }) {
   const coach = useCoach()
   const chat = useChat({ shots, player: 'A', say: coach.say, onCreate: vi.fn(), onSaved: vi.fn(), onOutcome: vi.fn() })
-  return <Coach coach={coach} chat={chat} aiAvailable={true} context={{ shots, shooter: 'A' }} onOpenChange={onOpenChange} />
+  return <Coach coach={coach} chat={chat} aiAvailable={true} onOpenChange={onOpenChange} />
 }
 
 describe('Coach', () => {

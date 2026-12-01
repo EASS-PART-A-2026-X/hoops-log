@@ -139,9 +139,7 @@ def test_normal_shots_still_work_when_the_ai_service_is_down(client, fake_ai):
 
     fake_ai(down)
     assert post(client).status_code == 503
-    created = client.post(
-        "/shots", json={"player": "Yuly", "x": 25, "y": 6, "made": True}
-    )
+    created = client.post("/shots", json={"x": 25, "y": 6, "made": True})
     assert created.status_code == 201
     assert client.get("/shots").status_code == 200
 
@@ -298,9 +296,7 @@ def zone(**over):
         {"messages": [{"role": "user", "text": "bell\x07"}]},
         {"messages": [{"role": "user", "text": 5}]},
         {"messages": [{"role": "user", "text": "hi", "extra": 1}]},
-        {"messages": [TURN], "player": ""},
-        {"messages": [TURN], "player": "x" * 51},
-        {"messages": [TURN], "player": "bell\x07"},
+        {"messages": [TURN], "player": "Noam"},  # the account decides, not the body
         {"messages": [TURN], "today": "not a date"},
         {"messages": "hello"},
         {"text": "the old notes format"},

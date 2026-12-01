@@ -10,8 +10,6 @@ interface Props {
   chat: ChatApi
   /** Is the AI helper there? null = not known yet (treated as there), false = offline. */
   aiAvailable: boolean | null
-  /** Who the shots are saved for. */
-  player: string
 }
 
 /** What he says first, as his own message, so the chat reads as one conversation and not as an empty box. */
@@ -52,8 +50,8 @@ function MiniCourt({ x, y, made }: { x: number; y: number; made: boolean }) {
  * The chat with Deni: ONE place to talk to him. You type; his AI works out whether you are telling him about shots
  * (he shows them as cards, and nothing is saved until you press Save) or asking about your numbers (he answers).
  */
-export default function ChatPanel({ chat, aiAvailable, player }: Props) {
-  const { messages, thinking, savingFor, typedPlayer, setTypedPlayer, send, cancel, reset, save, discard, saveAll } = chat
+export default function ChatPanel({ chat, aiAvailable }: Props) {
+  const { messages, thinking, savingFor, send, cancel, reset, save, discard, saveAll } = chat
   const [draft, setDraft] = useState('')
   const logRef = useRef<HTMLOListElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
@@ -131,13 +129,6 @@ export default function ChatPanel({ chat, aiAvailable, player }: Props) {
           </li>
         )}
       </ol>
-
-      {player === '' && (
-        <div className="chat-name">
-          <label htmlFor="chat-name">Save my shots under the name</label>
-          <input id="chat-name" value={typedPlayer} onChange={(e) => setTypedPlayer(e.target.value)} maxLength={50} autoComplete="off" />
-        </div>
-      )}
 
       <form className="chat-form" onSubmit={submit}>
         <label htmlFor="chat-input" className="sr-only">
@@ -272,7 +263,6 @@ function Message({ message, player, onSave, onDiscard, onSaveAll }: MessageProps
           Save all ({open})
         </button>
       )}
-      {cards.length > 0 && !player && <p className="form-error">Type your name below the chat to save these shots.</p>}
     </li>
   )
 }

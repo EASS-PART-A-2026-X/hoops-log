@@ -20,7 +20,7 @@ export interface ChatMessage {
 }
 
 interface Options {
-  /** The shots of the player the app is showing, and who that is: each player has a chat of their own. */
+  /** The shots the app is showing, and whose they are (the logged-in account's name). */
   shots: MapShot[]
   player: string
   /** Makes Deni say a line (caption, face and voice). */
@@ -34,8 +34,8 @@ interface Options {
 }
 
 /**
- * The conversation with Deni, one chat per player. The backend keeps it (text only, never the cards), so when a
- * player's chat is first needed the saved conversation is loaded, and "Start over" makes the backend forget it.
+ * The conversation with Deni. The backend keeps it for the logged-in account (text only, never the cards), so when
+ * the chat is first needed the saved conversation is loaded, and "Start over" makes the backend forget it.
  * Every message goes to the backend with the last few before it and the numbers the app worked
  * out from the log; Deni's reply comes back with any shots the player described, as cards. Nothing is saved until
  * the player presses Save on a card.
@@ -43,9 +43,8 @@ interface Options {
 export function useChat({ shots, player, say, onCreate, onSaved, onOutcome }: Options) {
   const [chats, setChats] = useState<Record<string, ChatMessage[]>>({})
   const [thinking, setThinking] = useState(false)
-  // Who the saved shots are for when no player is chosen yet (a new log): a name typed in the chat.
-  const [typedPlayer, setTypedPlayer] = useState('')
-  const savingFor = player !== '' ? player : typedPlayer.trim()
+  // The shots are saved for the logged-in account: the server uses the account's name, so there is nothing to type.
+  const savingFor = player
   // Chats and saved-history requests are kept per PERSON (shooterKey), not per spelling: the spelling shown can
   // change (yuly / YULY) and the conversation must not seem to vanish.
   const chatKey = shooterKey(player)
@@ -70,7 +69,7 @@ export function useChat({ shots, player, say, onCreate, onSaved, onOutcome }: Op
     if (player === '' || asked.current.has(chatKey)) return
     asked.current.add(chatKey)
     const startedAt = startedOver.current
-    getChatHistory(player)
+    getChatHistory()
       .then((lines) => {
         if (lines.length === 0 || startedAt !== startedOver.current) return
         // The saved lines come BEFORE anything said while they were loading.
@@ -119,7 +118,7 @@ export function useChat({ shots, player, say, onCreate, onSaved, onOutcome }: Op
       pending.current = controller
       setThinking(true)
       try {
-        const answer = await sendChat(turns, buildStats(shots, who), today(), controller.signal, who)
+        const answer = await sendChat(turns, buildStats(shots, who), today(), controller.signal)
         if (ticket !== latest.current) return
         const marks = markLookalikes(savingFor, answer.proposals, savedKeys.current)
         const cards: Card[] = answer.proposals.map((shot, i) => ({ shot, status: 'pending', lookalike: marks[i] }))
@@ -157,7 +156,7 @@ export function useChat({ shots, player, say, onCreate, onSaved, onOutcome }: Op
     setChats((all) => ({ ...all, [chatKey]: [] }))
     if (player !== '') {
       const who = player
-      deleteChatHistory(who).catch(() => {
+      deleteChatHistory().catch(() => {
         // The page is empty but the backend still has the conversation: say so, instead of looking done.
         append(who, { role: 'deni', failed: true, text: 'I could not forget our earlier chat just now. It may come back when you reopen this. Try Start over again.' })
       })
@@ -172,7 +171,7 @@ export function useChat({ shots, player, say, onCreate, onSaved, onOutcome }: Op
       const { shot } = card
       patchCard(player, messageId, index, { status: 'saving', message: undefined })
       try {
-        const saved = await onCreate({ player: savingFor, x: shot.x, y: shot.y, made: shot.made, game_date: shot.game_date, note: shot.note })
+        const saved = await onCreate({ x: shot.x, y: shot.y, made: shot.made, game_date: shot.game_date, note: shot.note })
         savedKeys.current.push(keyOf(savingFor, shot))
         patchCard(player, messageId, index, { status: 'saved' })
         return saved
@@ -185,29 +184,14 @@ export function useChat({ shots, player, say, onCreate, onSaved, onOutcome }: Op
     [onCreate, patchCard, player, chatKey, savingFor],
   )
 
-  /**
-   * After the first shot of a new log is saved under a typed name, that name becomes the chosen player, and the
-   * conversation moves with it (each player has a chat of their own, so it would otherwise seem to vanish).
-   */
-  const adopt = useCallback(() => {
-    if (player !== '' || savingFor === '') return
-    setChats((all) => {
-      const moved = all[''] ?? []
-      if (moved.length === 0) return all
-      const to = shooterKey(savingFor)
-      return { ...all, '': [], [to]: [...(all[to] ?? []), ...moved] }
-    })
-  }, [player, savingFor])
-
   const save = useCallback(
     async (messageId: number, index: number) => {
       const saved = await create(messageId, index)
       if (saved) {
-        adopt()
         await onSaved([saved])
       }
     },
-    [adopt, create, onSaved],
+    [create, onSaved],
   )
 
   const discard = useCallback(
@@ -228,14 +212,13 @@ export function useChat({ shots, player, say, onCreate, onSaved, onOutcome }: Op
         if (one) saved.push(one)
       }
       if (saved.length > 0) {
-        adopt()
         await onSaved(saved)
       }
     },
-    [adopt, create, onSaved, chatKey],
+    [create, onSaved, chatKey],
   )
 
-  return { messages, thinking, savingFor, typedPlayer, setTypedPlayer, send, cancel, reset, save, discard, saveAll }
+  return { messages, thinking, savingFor, send, cancel, reset, save, discard, saveAll }
 }
 
 export type ChatApi = ReturnType<typeof useChat>
