@@ -126,8 +126,8 @@ _complained = False
 
 
 def _complain_once() -> None:
-    """The caller only sees a plain 401 (and the backend turns it into a plain 502), so the
-    reason is written to this service's own log, once."""
+    """The caller only sees a plain 401 (the backend turns it into a plain 502), so the
+    reason goes to this service's own log, once."""
     global _complained
     if not _complained:
         _complained = True
