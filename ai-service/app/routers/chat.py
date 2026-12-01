@@ -36,8 +36,10 @@ LIMITS = UsageLimits(request_limit=6, total_tokens_limit=20_000)
 CHAT_DEADLINE_SECONDS = 60.0
 # When the provider's per-minute limit says "try again in 3 s", wait that long ONCE and
 # ask again, so a short burst does not end in an error. A longer wait is not worth a
-# player's time (a daily quota says minutes or hours): that stays a 429. The first call,
-# the wait and the second call (30 s at most, agent.py) fit inside the deadline above.
+# player's time (a daily quota says minutes or hours): that stays a 429. Worst case the
+# first call (30 s), the wait (15.5 s) and the second call (30 s) add up to more than
+# the deadline above: then the deadline fires first and the answer is a plain 504,
+# which is the right outcome for a model this slow.
 MAX_RATE_LIMIT_WAIT_SECONDS = 15.0
 WAIT_MARGIN_SECONDS = (
     0.5  # the limit is a sliding window: be a little past the end of it

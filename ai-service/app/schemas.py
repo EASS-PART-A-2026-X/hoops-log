@@ -29,7 +29,7 @@ def _printable_text(value: str) -> str:
     """Same rule as the backend: reject text that cannot be stored or drawn."""
     for char in value:
         category = unicodedata.category(char)
-        if category == "Cs" or char in "￾￿":
+        if category == "Cs" or char in "\ufffe\uffff":
             raise ValueError("text contains a character that cannot be stored")
         if category == "Cc" and char not in "\t\n\r":
             raise ValueError("text contains a control character")

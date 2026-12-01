@@ -349,3 +349,28 @@ def test_a_run_id_that_leaves_the_runs_folder_is_refused_when_starting_a_run(tmp
 
     done = cli(tmp_path / "runs", "run", str(write_order(2, 30)), "--run-id", "../x")
     assert done.returncode != 0 and "Not a usable run id" in done.stderr
+
+
+# ---------------------------------------------------------------- review of the EX3 pull request
+
+
+def test_a_test_file_name_with_shell_characters_is_not_run_as_a_command(repo, tmp_path):
+    # the gate puts the names into a shell command: a name must stay one argument, never become a command
+    name = "test_a;echo $((6*7));.py"
+    (repo / name).write_text("def test_x():\n    assert False\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "odd name")
+    base = gitwork.rev_parse("HEAD~1", repo)
+    result = gate.fails_first(repo, base, gitwork.rev_parse("HEAD", repo), fails_first_check(), tmp_path, 120)
+    assert result.ok and name in result.note
+    assert "42" not in result.output.split()  # `echo $((6*7))` did not run
+
+
+@pytest.mark.parametrize(
+    ("body", "why"),
+    [("x = 1\n", "no tests"), ("import no_such_module_zzz\n", "collection error")],
+)
+def test_pytest_that_never_ran_the_tests_is_not_a_test_that_failed(repo, tmp_path, body, why):
+    base, cand = candidate_with_test(repo, body, change_code=False)
+    result = gate.fails_first(repo, base, cand, fails_first_check(), tmp_path, 120)
+    assert not result.ok and "could not run the tests" in result.note, why

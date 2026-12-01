@@ -11,6 +11,7 @@ import fnmatch
 import os
 import posixpath
 import re
+import shlex
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -79,7 +80,8 @@ def fails_first(
             target = scratch / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(gitwork.file_at(repo, candidate, path))
-        relative = " ".join(p[len(folder) + 1 :] if folder else p for p in changed)
+        # Each name is quoted: it is put into a shell command, and a test file may be called anything.
+        relative = " ".join(shlex.quote(p[len(folder) + 1 :] if folder else p) for p in changed)
         command = check.command[len(FAILS_FIRST) :].strip().replace("{files}", relative)
         outcome = run_bounded(command, scratch / folder, _env(), timeout, stop_file, shell=True)
     finally:
@@ -94,6 +96,16 @@ def fails_first(
             outcome.output,
             outcome.seconds,
             f"The tests could not run on the original code (exit {code}).",
+        )
+    # pytest exits 1 when tests fail, 2 when collection or import broke and 5 when it found no tests: the last two
+    # are not "the new tests fail without the change", they are "the tests never ran".
+    if "pytest" in command and code in (2, 5):
+        return CheckResult(
+            check.label,
+            False,
+            outcome.output,
+            outcome.seconds,
+            f"pytest could not run the tests on the original code (exit {code}: collection error or no tests found).",
         )
     failed_there = code != 0
     note = (

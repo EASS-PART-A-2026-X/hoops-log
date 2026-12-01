@@ -67,6 +67,29 @@ function setup(over: { shots?: MapShot[]; player?: string } = {}) {
 }
 
 describe('sending a message', () => {
+  it('does not send a message that got no answer again as part of the conversation', async () => {
+    chatCall.mockRejectedValueOnce(new ApiError('unavailable', 'down')).mockResolvedValue(answer())
+    const { result, send } = setup()
+    await send('first try')
+    expect(result.current.messages.find((m) => m.text === 'first try')?.unanswered).toBe(true)
+    await send('second try')
+    // Only the new message goes: not the unanswered one before it (two user turns in a row), not the app's error note.
+    expect(chatCall.mock.calls[1]![0]).toEqual([{ role: 'user', text: 'second try' }])
+  })
+
+  it('a cancelled question is not sent again either', async () => {
+    let never: (value: ChatReply) => void = () => {}
+    chatCall.mockImplementationOnce(() => new Promise<ChatReply>((resolve) => (never = resolve)))
+    chatCall.mockResolvedValue(answer())
+    const { result, send } = setup()
+    const first = send('slow one')
+    act(() => result.current.cancel())
+    never(answer())
+    await first
+    await send('next one')
+    expect(chatCall.mock.calls[1]![0]).toEqual([{ role: 'user', text: 'next one' }])
+  })
+
   it('asks the backend with the message, the numbers from the log and the players own date', async () => {
     chatCall.mockResolvedValue(answer())
     const { send } = setup()
@@ -165,10 +188,8 @@ describe('the conversation it sends', () => {
     await send('one')
     expect(result.current.messages[1]).toMatchObject({ role: 'deni', failed: true })
     await send('two')
-    expect(chatCall.mock.calls[1]![0]).toEqual([
-      { role: 'user', text: 'one' },
-      { role: 'user', text: 'two' },
-    ])
+    // Neither the error note nor the question it was about (it got no answer): that would be two user turns in a row.
+    expect(chatCall.mock.calls[1]![0]).toEqual([{ role: 'user', text: 'two' }])
   })
 })
 

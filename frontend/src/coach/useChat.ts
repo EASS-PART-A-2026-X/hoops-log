@@ -15,6 +15,8 @@ export interface ChatMessage {
   text: string
   /** Not Deni: the app saying it could not reach the AI. Never sent to the AI as part of the conversation. */
   failed?: boolean
+  /** A player's message that got no answer (it failed or was cancelled): not sent again as part of the conversation. */
+  unanswered?: boolean
   /** The shots Deni proposed with this reply, for the player to Save or Discard. */
   cards?: Card[]
 }
@@ -91,6 +93,12 @@ export function useChat({ shots, player, say, onCreate, onSaved, onOutcome }: Op
     return full.id
   }, [])
 
+  const askedFor = useRef<{ who: string; id: number } | null>(null)
+  const patchMessage = useCallback((who: string, messageId: number, patch: Partial<ChatMessage>) => {
+    const key = shooterKey(who)
+    setChats((all) => ({ ...all, [key]: (all[key] ?? []).map((m) => (m.id === messageId ? { ...m, ...patch } : m)) }))
+  }, [])
+
   /** Change one card from what it is NOW (not from a copy taken earlier, which Save all would make stale). */
   const patchCard = useCallback((who: string, messageId: number, index: number, patch: Partial<Card>) => {
     const key = shooterKey(who)
@@ -109,10 +117,11 @@ export function useChat({ shots, player, say, onCreate, onSaved, onOutcome }: Op
       const who = player
       // What the AI is shown: the chat so far (not the app's own error notes) and the new message, at most SENT_TURNS.
       const history: ChatTurn[] = (chatsRef.current[shooterKey(who)] ?? [])
-        .filter((m) => !m.failed)
+        .filter((m) => !m.failed && !m.unanswered)
         .map((m) => ({ role: m.role, text: m.text }))
       const turns = [...history, { role: 'user' as const, text }].slice(-SENT_TURNS)
-      append(who, { role: 'user', text })
+      const askedId = append(who, { role: 'user', text })
+      askedFor.current = { who, id: askedId }
       const ticket = ++latest.current
       const controller = new AbortController()
       pending.current = controller
@@ -127,6 +136,8 @@ export function useChat({ shots, player, say, onCreate, onSaved, onOutcome }: Op
         onOutcome(true)
       } catch (caught) {
         if (ticket !== latest.current) return
+        // The question got no answer: it must not be sent again as if it had, or two user turns would follow each other.
+        patchMessage(who, askedId, { unanswered: true })
         append(who, {
           role: 'deni',
           failed: true,
@@ -140,15 +151,16 @@ export function useChat({ shots, player, say, onCreate, onSaved, onOutcome }: Op
         }
       }
     },
-    [append, onOutcome, player, savingFor, say, shots],
+    [append, onOutcome, patchMessage, player, savingFor, say, shots],
   )
 
   const cancel = useCallback(() => {
+    if (pending.current !== null && askedFor.current) patchMessage(askedFor.current.who, askedFor.current.id, { unanswered: true })
     latest.current++
     pending.current?.abort()
     pending.current = null
     setThinking(false)
-  }, [])
+  }, [patchMessage])
 
   const reset = useCallback(() => {
     cancel()
