@@ -2,7 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { Shot } from './api'
+import type { Shot, User } from './api'
+
+// Logged in: the account's name is the player, so the chat and the saved shots belong to it.
+const ann: User = { id: 1, username: 'Ann', email: 'ann@example.com' }
 
 const shots: Shot[] = Array.from({ length: 6 }, (_, i) => ({
   id: i + 1,
@@ -22,6 +25,10 @@ vi.mock('./api', async (importOriginal) => {
     ...real,
     listShots: vi.fn(async () => ({ shots, truncated: false })),
     chatAvailable: vi.fn(async () => true),
+    // jsdom has no WebGL, so the map asks for the flat chart: never let that reach a real backend.
+    fetchChartSvg: vi.fn(async () => '<svg xmlns="http://www.w3.org/2000/svg"></svg>'),
+    getChatHistory: vi.fn(async () => []),
+    deleteChatHistory: vi.fn(async () => {}),
     sendChat: vi.fn(),
     createShot: vi.fn(),
   }
@@ -52,6 +59,9 @@ function memoryStorage(seed: Record<string, string> = {}) {
 }
 
 beforeEach(() => {
+  // jsdom cannot make blob addresses, which the flat chart needs.
+  URL.createObjectURL = vi.fn(() => 'blob:chart')
+  URL.revokeObjectURL = vi.fn()
   vi.stubGlobal('ResizeObserver', FakeObserver)
   vi.stubGlobal('IntersectionObserver', FakeObserver)
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }))
@@ -70,7 +80,7 @@ afterEach(() => {
 
 async function open() {
   const { default: App } = await import('./App')
-  const view = render(<App />)
+  const view = render(<App user={ann} />)
   await waitFor(() => expect(view.container.querySelector('.drawer-count')?.textContent).toBe('6'))
   return view
 }
@@ -128,14 +138,14 @@ describe('adding shots: by telling Deni, or by hand when his AI helper is not th
   it('says how to log the first shot in words that match what is on offer', async () => {
     list.mockResolvedValue({ shots: [], truncated: false })
     const { default: App } = await import('./App')
-    render(<App />)
+    render(<App user={ann} />)
     await userEvent.click(await screen.findByRole('button', { name: /^Shots\s*0/ }))
-    expect(await screen.findByText('No shots yet. Tell Deni about your first shot.')).toBeTruthy()
+    expect(await screen.findByText('No shots yet. Tell Deni about your first shot, or try the demo to see a full court.')).toBeTruthy()
     cleanup()
     available.mockResolvedValue(false)
-    render(<App />)
+    render(<App user={ann} />)
     await userEvent.click(await screen.findByRole('button', { name: /^Shots\s*0/ }))
-    expect(await screen.findByText('No shots yet. Open "Add a shot" to log your first one.')).toBeTruthy()
+    expect(await screen.findByText('No shots yet. Open "Add a shot" to log your first one, or try the demo to see a full court.')).toBeTruthy()
     list.mockResolvedValue({ shots, truncated: false })
   })
 
@@ -181,33 +191,11 @@ describe('adding a shot through the chat', () => {
     expect(create).not.toHaveBeenCalled()
     const listed = list.mock.calls.length
     await userEvent.click(screen.getByRole('button', { name: 'Save shot 1' }))
-    expect(create).toHaveBeenCalledWith({ player: 'Ann', x: 47.5, y: 3, made: true, game_date: '2026-11-19', note: 'caught and shot' })
+    expect(create).toHaveBeenCalledWith({ x: 47.5, y: 3, made: true, game_date: '2026-11-19', note: 'caught and shot' })
     expect(await screen.findByText('Saved ✓')).toBeTruthy()
     // The list is refreshed from the backend, once, and the app says so.
     await waitFor(() => expect(list.mock.calls.length).toBe(listed + 1))
-    expect(await screen.findByText('Saved shot #99 for Ann.')).toBeTruthy()
-  })
-
-  it('does not say the shown player has no shots left when only the capitals of the shown spelling change', async () => {
-    const mk = (id: number, player: string): Shot => ({ id, player, x: 25, y: 8, made: false, game_date: '2026-11-01', note: '', zone: 'paint', shot_type: '2PT' })
-    // Three 'ann' and three 'Ann' (the tie shows 'Ann'); after the save, six 'ann' make 'ann' the most used spelling.
-    const before = [1, 2, 3].map((i) => mk(i, 'ann')).concat([4, 5, 6].map((i) => mk(i, 'Ann')))
-    const after = before.concat([7, 8, 9].map((i) => mk(i, 'ann')))
-    chat.mockResolvedValue({ reply: 'Got it.', proposals: [corner], model: 'm' })
-    create.mockImplementation(async (input) => ({ ...input, id: 99, zone: 'right_corner_3', shot_type: '3PT' }) as Shot)
-    list.mockResolvedValue({ shots: before, truncated: false })
-    try {
-      await open()
-      await userEvent.click(face())
-      await userEvent.type(screen.getByRole('textbox', { name: 'Message to Deni' }), 'one{Enter}')
-      list.mockResolvedValue({ shots: after, truncated: false })
-      await userEvent.click(await screen.findByRole('button', { name: 'Save shot 1' }))
-      await waitFor(() => expect(document.querySelector('.drawer-count')?.textContent).toBe('9'))
-      expect(await screen.findByText(/Saved shot #99 for/)).toBeTruthy()
-      expect(screen.queryByText(/has no shots left/)).toBeNull()
-    } finally {
-      list.mockResolvedValue({ shots, truncated: false })
-    }
+    expect(await screen.findByText('Saved shot #99.')).toBeTruthy()
   })
 
   it('refreshes the list once and says one thing for a whole Save all', async () => {
@@ -221,7 +209,7 @@ describe('adding a shot through the chat', () => {
     const listed = list.mock.calls.length
     await userEvent.click(saveAll)
     await waitFor(() => expect(create).toHaveBeenCalledTimes(2))
-    expect(await screen.findByText('Saved 2 shots for Ann.')).toBeTruthy()
+    expect(await screen.findByText('Saved 2 shots.')).toBeTruthy()
     await waitFor(() => expect(list.mock.calls.length).toBe(listed + 1))
   })
 

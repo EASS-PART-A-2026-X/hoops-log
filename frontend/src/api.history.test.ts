@@ -8,17 +8,19 @@ vi.stubGlobal('fetch', fetchMock)
 afterEach(() => fetchMock.mockReset())
 
 describe('getChatHistory', () => {
-  it('asks for one player, with the name safely encoded', async () => {
+  it('asks for the history of the logged-in account: no name goes in the address', async () => {
     fetchMock.mockResolvedValue(json({ lines: [] }))
-    await getChatHistory('Noam & Co/ד')
-    expect(String(fetchMock.mock.calls[0]![0])).toContain('/chat/history?player=Noam%20%26%20Co%2F%D7%93')
+    await getChatHistory()
+    const url = String(fetchMock.mock.calls[0]![0])
+    expect(url).toContain('/chat/history')
+    expect(url).not.toContain('player')
   })
 
   it('returns the lines, oldest first as sent, and drops ones it cannot use', async () => {
     fetchMock.mockResolvedValue(
       json({ lines: [{ role: 'user', text: 'a' }, { role: 'robot', text: 'x' }, { role: 'deni', text: '' }, { role: 'deni', text: 7 }, null, { role: 'deni', text: 'b' }] }),
     )
-    expect(await getChatHistory('Yuly')).toEqual([
+    expect(await getChatHistory()).toEqual([
       { role: 'user', text: 'a' },
       { role: 'deni', text: 'b' },
     ])
@@ -26,37 +28,31 @@ describe('getChatHistory', () => {
 
   it('refuses an answer that is not a list of lines', async () => {
     fetchMock.mockResolvedValue(json({ nothing: true }))
-    await expect(getChatHistory('Yuly')).rejects.toBeInstanceOf(ApiError)
+    await expect(getChatHistory()).rejects.toBeInstanceOf(ApiError)
   })
 
   it('fails like any other request when the backend says no', async () => {
     fetchMock.mockResolvedValue(json({ detail: 'x' }, 500))
-    await expect(getChatHistory('Yuly')).rejects.toBeInstanceOf(ApiError)
+    await expect(getChatHistory()).rejects.toBeInstanceOf(ApiError)
   })
 })
 
 describe('deleteChatHistory', () => {
-  it('sends a DELETE for that player', async () => {
+  it('sends a DELETE for the logged-in account', async () => {
     fetchMock.mockResolvedValue(new Response(null, { status: 204 }))
-    await deleteChatHistory('Yuly')
+    await deleteChatHistory()
     const [url, init] = fetchMock.mock.calls[0]!
-    expect(String(url)).toContain('/chat/history?player=Yuly')
+    expect(String(url)).toContain('/chat/history')
+    expect(String(url)).not.toContain('player')
     expect(init.method).toBe('DELETE')
   })
 })
 
-describe('sendChat with a player', () => {
+describe('sendChat', () => {
   const reply = { reply: 'hi', proposals: [], model: 'm' }
-  it('sends the player so the backend can keep the conversation', async () => {
-    fetchMock.mockResolvedValue(json(reply))
-    await sendChat([{ role: 'user', text: 'x' }], null, '2026-11-22', undefined, 'Yuly')
-    expect(JSON.parse(fetchMock.mock.calls[0]![1].body).player).toBe('Yuly')
-  })
-
-  it('leaves the player out when there is none, or it is empty (a new log)', async () => {
+  it('never sends a player: the backend takes the account from the login', async () => {
     fetchMock.mockImplementation(async () => json(reply))
     await sendChat([{ role: 'user', text: 'x' }], null, '2026-11-22')
-    await sendChat([{ role: 'user', text: 'x' }], null, '2026-11-22', undefined, '')
-    for (const call of fetchMock.mock.calls) expect(JSON.parse(call[1].body)).not.toHaveProperty('player')
+    expect(JSON.parse(fetchMock.mock.calls[0]![1].body)).not.toHaveProperty('player')
   })
 })

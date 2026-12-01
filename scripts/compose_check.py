@@ -38,6 +38,14 @@ PORTS = {"BACKEND_PORT": "18100", "FRONTEND_PORT": "18173"}
 BACKEND = f"http://127.0.0.1:{PORTS['BACKEND_PORT']}"
 FRONTEND = f"http://127.0.0.1:{PORTS['FRONTEND_PORT']}"
 APP_ORIGIN = "http://localhost:5173"  # the only origin the backend's CORS list allows
+# Every route but /health and /auth needs a login: the check signs up once the stack is
+# healthy and sends the token with every request. The account lives in the volume.
+ACCOUNT = {
+    "email": "compose-check@example.com",
+    "username": "compose-check",
+    "password": "a long throwaway password",
+}
+token = ""
 # The backend lets 10 chat requests through a minute; polling must not hit that limit.
 ENV = {
     **os.environ,
@@ -69,6 +77,8 @@ def request(
     headers = {"Content-Type": "application/json"}
     if origin:
         headers["Origin"] = origin
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
@@ -77,6 +87,21 @@ def request(
         return err.code, err.read().decode(), dict(err.headers)
     except OSError as err:  # refused, reset, timed out: report it, never crash
         return 0, str(err), {}
+
+
+def sign_in() -> bool:
+    """Register the throwaway account (or log in when the volume already has it)."""
+    global token
+    token = ""
+    body = {**ACCOUNT, "password_confirm": ACCOUNT["password"]}
+    status, text, _ = request("POST", f"{BACKEND}/auth/register", body)
+    if status == 409:
+        login = {"login": ACCOUNT["username"], "password": ACCOUNT["password"]}
+        status, text, _ = request("POST", f"{BACKEND}/auth/login", login)
+    if status not in (200, 201):
+        return False
+    token = json.loads(text)["token"]
+    return True
 
 
 def chat_available() -> bool:
@@ -95,8 +120,9 @@ def wait_for(condition, seconds: int = 40) -> bool:
     return False
 
 
-def players() -> list[str]:
-    """Every player name, reading all pages (the API returns at most 100 a page)."""
+def notes() -> list[str]:
+    """Every shot's note (the name each check gives its shots), reading all pages (the
+    API returns at most 100 a page)."""
     names: list[str] = []
     while True:
         status, text, _ = request(
@@ -105,11 +131,12 @@ def players() -> list[str]:
         page = json.loads(text) if status == 200 else []
         if not page:
             return names
-        names += [s["player"] for s in page]
+        names += [s["note"] for s in page]
 
 
-def shot(player: str) -> dict:
-    return {"player": player, "x": 25, "y": 10, "made": True}
+def shot(note: str) -> dict:
+    # The player is always the account's username, so the note tells the shots apart.
+    return {"note": note, "x": 25, "y": 10, "made": True}
 
 
 def diagnose(failed: subprocess.CompletedProcess[str]) -> str:
@@ -155,6 +182,8 @@ def main() -> int:
         ok = page[0] == 200 and "<html" in page[1].lower() and deep[0] == 200
         results.append(("frontend serves the app and the SPA fallback", ok, ""))
 
+        results.append(("sign up works in the stack", sign_in(), ""))
+
         ok, detail = frontend_points_at_backend()
         results.append(("built frontend points at this backend", ok, detail))
 
@@ -177,7 +206,7 @@ def main() -> int:
             detail = f"POST {created}, down {down.returncode}, up {up.returncode}"
             results.append(("shot survives down + up", False, detail))
         else:
-            results.append(("shot survives down + up", "persist" in players(), ""))
+            results.append(("shot survives down + up", "persist" in notes(), ""))
 
         compose("stop", "ai-service")
         got = request("GET", f"{BACKEND}/shots")[0]

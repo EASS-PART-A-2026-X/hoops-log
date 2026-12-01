@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import CoachDialog from './CoachDialog'
 import { INTRO, KONAMI, KONAMI_CODE } from './lines'
-import type { AnswerContext } from './lines'
 import type { CoachApi } from './useCoach'
 import type { ChatApi } from './useChat'
 import { play } from '../game/audio'
@@ -13,7 +12,6 @@ interface Props {
   chat: ChatApi
   /** Is his AI helper there? null = not known yet, false = offline. */
   aiAvailable: boolean | null
-  context: AnswerContext
   /** When given, the app decides whether the big view is open (so it can open it from elsewhere). */
   open?: boolean
   /** Told when the big view opens or closes, so the app can rest the court behind it. */
@@ -24,7 +22,7 @@ interface Props {
  * The coach in the corner of the page: his portrait and what he just said as a caption (the voice is a bonus).
  * A click on his face opens the big view with the 3D figure and the questions.
  */
-export default function Coach({ coach, chat, aiAvailable, context, open: controlledOpen, onOpenChange }: Props) {
+export default function Coach({ coach, chat, aiAvailable, open: controlledOpen, onOpenChange }: Props) {
   const { said, talking, visible, say, hide } = coach
   const [ownOpen, setOpen] = useState(false)
   const open = controlledOpen ?? ownOpen
@@ -89,7 +87,7 @@ export default function Coach({ coach, chat, aiAvailable, context, open: control
           <img src={`${import.meta.env.BASE_URL}deni-face.webp`} alt="" width="76" height="76" draggable={false} />
         </button>
       </aside>
-      {open && <CoachDialog coach={coach} chat={chat} aiAvailable={aiAvailable} context={context} onClose={close} returnTo={faceRef} />}
+      {open && <CoachDialog coach={coach} chat={chat} aiAvailable={aiAvailable} onClose={close} returnTo={faceRef} />}
     </>
   )
 }
