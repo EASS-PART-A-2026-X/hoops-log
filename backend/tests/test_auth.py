@@ -412,6 +412,45 @@ def test_login_failures_are_limited_per_address_and_account(anon, monkeypatch):
     assert login(anon, name="second").status_code == 200  # another account is fine
 
 
+@pytest.mark.parametrize(
+    "spellings",
+    [
+        [
+            "yuly",
+            "YULY",
+            "  Yuly  ",
+            "\uff59\uff55\uff4c\uff59",  # full-width letters
+        ],  # capitals, spaces, full-width letters
+        ["yuly", "yuly@example.com", "YULY@EXAMPLE.COM"],  # the username and the email
+    ],
+)
+def test_every_way_to_type_an_account_spends_one_failure_budget(
+    anon, monkeypatch, spellings
+):
+    monkeypatch.setattr(security.login_failures, "limit", 3)
+    register(anon)
+    for n in range(3):
+        name = spellings[n % len(spellings)]
+        assert login(anon, name=name, password="wrong wrong wrong").status_code == 401
+    # the budget is spent: every other spelling of the same account waits too
+    for name in spellings:
+        blocked = login(anon, name=name, password="wrong wrong wrong")
+        assert blocked.status_code == status.HTTP_429_TOO_MANY_REQUESTS, name
+    assert login(anon).status_code == 429  # even the right password
+
+
+def test_failures_on_names_that_are_no_account_share_one_budget_per_spelling_family(
+    anon, monkeypatch
+):
+    monkeypatch.setattr(security.login_failures, "limit", 2)
+    register(anon)
+    for name in ["nobody", "NOBODY"]:
+        assert login(anon, name=name, password="wrong wrong wrong").status_code == 401
+    assert login(anon, name="nobody", password="x" * 12).status_code == 429
+    # an unknown name does not eat the real account's budget
+    assert login(anon).status_code == 200
+
+
 def test_a_good_login_clears_the_failures(anon, monkeypatch):
     monkeypatch.setattr(security.login_failures, "limit", 3)
     register(anon)
