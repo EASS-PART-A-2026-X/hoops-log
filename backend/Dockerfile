@@ -22,4 +22,6 @@ RUN useradd --create-home --uid 10001 appuser \
 USER appuser
 ENV PATH="/app/.venv/bin:$PATH"
 EXPOSE 8000
-CMD ["fastapi", "run", "app/main.py", "--host", "0.0.0.0", "--port", "8000"]
+# A host may choose the port with PORT (Render does: 10000); without it, 8000. `exec` keeps
+# the server as the main process, so it receives the stop signal.
+CMD ["sh", "-c", "exec fastapi run app/main.py --host 0.0.0.0 --port ${PORT:-8000}"]
