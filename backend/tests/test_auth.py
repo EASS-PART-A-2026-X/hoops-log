@@ -488,6 +488,8 @@ def test_expired_token_stops_working_to_the_second(anon, session):
 
 
 def test_a_token_whose_account_is_gone_is_refused(anon, session):
+    if session.get_bind().dialect.name != "sqlite":
+        pytest.skip("a database that enforces foreign keys cannot hold this state")
     token = register(anon).json()["token"]
     session.delete(session.exec(select(User)).one())
     session.commit()
