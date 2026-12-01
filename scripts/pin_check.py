@@ -1,4 +1,4 @@
-"""Check the Docker base image pins: does each digest exist, is it still the tag's build?
+"""Check the Docker base image pins: does each digest exist, is it still current?
 
     python3 scripts/pin_check.py
 
