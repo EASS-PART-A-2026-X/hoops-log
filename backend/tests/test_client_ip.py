@@ -157,11 +157,19 @@ def test_x_forwarded_for_does_not_help_when_the_named_header_is_invalid(
     assert attempt(anon, None, **{"X-Forwarded-For": "7.7.7.7"}).status_code == 429
 
 
-def test_a_setting_of_only_spaces_means_not_set(anon, two_attempts, monkeypatch):
+def test_a_setting_of_only_spaces_means_not_set(
+    anon, two_attempts, monkeypatch, caplog
+):
+    from app.routers import auth
+
+    auth._warned.clear()
     monkeypatch.setenv("CLIENT_IP_HEADER", "   ")
-    assert attempt(anon, "1.1.1.1").status_code == 401
-    assert attempt(anon, "2.2.2.2").status_code == 401
-    assert attempt(anon, "3.3.3.3").status_code == 429  # the header was ignored
+    with caplog.at_level("WARNING"):
+        assert attempt(anon, "1.1.1.1").status_code == 401
+        assert attempt(anon, "2.2.2.2").status_code == 401
+        assert attempt(anon, "3.3.3.3").status_code == 429  # the header was ignored
+    # "not set" means no complaint either: a blank setting is not a wrong setting
+    assert not [r for r in caplog.records if "CLIENT_IP_HEADER" in r.getMessage()]
 
 
 def test_sign_up_limits_follow_the_visitor_too(anon, monkeypatch):
