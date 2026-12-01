@@ -56,9 +56,25 @@ export class Api {
   }
 
   async clear(): Promise<void> {
-    for (const shot of await this.list()) {
+    const rows = await this.list()
+    // The saved conversation with Deni belongs to the account, which every test shares: a test never starts with
+    // the talk of an earlier one.
+    await this.forget()
+    for (const shot of rows) {
       await this.remove(shot.id)
     }
+  }
+
+  /** The saved conversation with Deni of the test account. */
+  async history(): Promise<{ role: string; text: string }[]> {
+    const res = await this.request.get(`${BACKEND_URL}/chat/history`)
+    expect(res.status()).toBe(200)
+    return ((await res.json()) as { lines: { role: string; text: string }[] }).lines
+  }
+
+  async forget(): Promise<void> {
+    const res = await this.request.delete(`${BACKEND_URL}/chat/history`)
+    expect(res.status(), 'forgetting the chat').toBe(204)
   }
 }
 
@@ -197,6 +213,12 @@ interface Fixtures {
   seenTitle: boolean
   /** Deni stays quiet (no voice, no unprompted remarks) and the sound is off, unless a test turns this off. */
   quiet: boolean
+  /**
+   * Is Deni's AI helper there? False (the default): the page is TOLD it is not, so the manual add-shot form shows, as
+   * the tests of the log, the validation and the layout expect. True: the page asks the real backend, which asks the
+   * stand-in AI service (e2e/fake-ai.mjs), so the chat works for real. Only the chat tests turn this on.
+   */
+  aiHelper: boolean
 }
 
 interface WorkerFixtures {
@@ -234,6 +256,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     await context.dispose()
   },
   quiet: [true, { option: true }],
+  aiHelper: [false, { option: true }],
 
   // Playwright wants the first argument written as a destructuring pattern, even when it is empty.
   // oxlint-disable-next-line no-empty-pattern
@@ -253,7 +276,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     { auto: true },
   ],
 
-  page: async ({ page, guard, seenTitle, quiet, loggedIn, account }, provide) => {
+  page: async ({ page, guard, seenTitle, quiet, loggedIn, account, aiHelper }, provide) => {
     assertSafeBackend()
     assertSafeFrontend()
     await page.addInitScript(
@@ -351,6 +374,17 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       const response = await route.fetch()
       return route.fulfill({ response, headers: { ...response.headers(), ...cors } })
     })
+    if (!aiHelper) {
+      // Registered after the rule above, so it is asked first: the answer carries its own CORS headers.
+      await context.route(`${BACKEND_URL}/chat/status`, (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          headers: { 'access-control-allow-origin': '*' },
+          body: JSON.stringify({ available: false }),
+        }),
+      )
+    }
     await provide(page)
     closing = true
   },

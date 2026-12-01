@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ApiError, MAX_PAGES, PAGE_SIZE, createShot, deleteShot, updateShot } from './api'
-import type { ShotInput, User } from './api'
+import { ApiError, MAX_PAGES, PAGE_SIZE, chatAvailable, createShot, deleteShot, updateShot } from './api'
+import type { Shot, ShotInput, User } from './api'
 import NbaCompare from './NbaCompare'
 import { PLAYERS } from './court/players'
 import { typicalOf } from './court/nba'
@@ -9,6 +9,7 @@ import { tabTarget } from './focusTrap'
 import { deletedText } from './notices'
 import PlayersPage from './PlayersPage'
 import ShotForm from './ShotForm'
+import { useChat } from './coach/useChat'
 import ShotList from './ShotList'
 import ShotMap from './ShotMap'
 import { useShots } from './useShots'
@@ -69,8 +70,11 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
   // The side drawer with the shot list and the add form: closed by default, so the page is just the map.
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [drawerView, setDrawerView] = useState<'list' | 'add'>('list')
+  // Is Deni's AI helper there? null = not asked yet (treated as there). When it is not, shots are added by hand.
+  const [aiAvailable, setAiAvailable] = useState<boolean | null>(null)
+  const checkAi = useCallback(() => void chatAvailable().then(setAiAvailable), [])
+  useEffect(checkAi, [checkAi])
   // The demo's shots cannot be added to: its drawer only ever shows the list.
-  const view = demo ? 'list' : drawerView
   const toggleRef = useRef<HTMLButtonElement>(null)
   // The trophy wall: a second drawer, from its own button in the top bar. Only one drawer is open at a time.
   const [trophyOpen, setTrophyOpen] = useState(false)
@@ -87,13 +91,25 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
   const selectedId = shots?.some((s) => s.id === pickedId) ? pickedId : null
 
   // After a write, show the backend's fresh data, not our guess of it.
+  // One shot or a whole batch is saved: say so once, play one sound, and show the backend's fresh list once.
+  async function afterSaved(saved: Shot[]) {
+    const last = saved.at(-1)
+    if (!last) return
+    const text = saved.length === 1 ? `Saved shot #${last.id}.` : `Saved ${saved.length} shots.`
+    setNotice({ kind: 'ok', text })
+    play(last.made ? 'swish' : 'rim')
+    // Shots from the chat are saved to the account, so it is the account's list that is refreshed (not the demo's).
+    await mine.refresh()
+  }
+
   async function add(input: ShotInput) {
-    const saved = await createShot(input)
-    setNotice({ kind: 'ok', text: `Saved shot #${saved.id}.` })
-    play(saved.made ? 'swish' : 'rim')
-    await refresh()
+    await afterSaved([await createShot(input)])
     setDrawerView('list') // show the new row
   }
+
+  // The by-hand form is only offered while Deni's AI helper is not available; if it comes back, the view moves on.
+  const manualAdd = aiAvailable === false
+  const view = demo || (drawerView === 'add' && !manualAdd) ? 'list' : drawerView
 
   async function save(id: number, input: ShotInput) {
     try {
@@ -252,8 +268,15 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
   }
   function startAdding() {
     setTrophyOpen(false)
-    setDrawerView('add')
-    setDrawerOpen(true)
+    if (manualAdd) {
+      // His AI helper is not there: the by-hand form is the way.
+      setDrawerView('add')
+      setDrawerOpen(true)
+    } else {
+      // Shots are added by telling Deni.
+      setDrawerOpen(false)
+      setCoachOpen(true)
+    }
   }
 
   const benchPlayer = PLAYERS.find((p) => p.id === benchmarkId)
@@ -274,7 +297,6 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
   // True from the moment the player presses start, while the wipe is still running.
   const [started, setStarted] = useState(false)
   const covered = (title && !started) || hold
-  const coachContext = useMemo(() => ({ shots: shooterShots ?? [], shooter }), [shooterShots, shooter])
   const coach = useCoach()
   useCoachChatter({
     coach,
@@ -289,6 +311,21 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
   })
   // The coach's big 3D view is open: the court behind it stops drawing, so only one 3D picture runs at a time.
   const [coachOpen, setCoachOpen] = useState(false)
+  // Opening his view asks again, so a helper that came back (or went away) is noticed.
+  useEffect(() => {
+    if (coachOpen) checkAi()
+  }, [coachOpen, checkAi])
+  // Deni always talks about the account's own log, even while the demo is on: the demo's made-up shots and name
+  // must never reach his saved conversation, his numbers or "Start over".
+  const chat = useChat({
+    shots: mine.shots ?? [],
+    player: user?.username ?? '',
+    say: coach.say,
+    onCreate: createShot,
+    onSaved: afterSaved,
+    // An answer means it is there; a failure is checked against the backend's own view of it.
+    onOutcome: (answered) => (answered ? setAiAvailable(true) : checkAi()),
+  })
   useCoachEvents({
     coach,
     shots: mine.shots,
@@ -458,7 +495,8 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
                 <button type="button" className="chip" aria-pressed={view === 'list'} onClick={() => setDrawerView('list')}>
                   Shots{shooterShots ? ` (${shooterShots.length})` : ''}
                 </button>
-                {!demo && (
+                {/* Shots are added by telling Deni. The form is only here when his AI helper is not available. */}
+                {!demo && manualAdd && (
                   <button type="button" className="chip" aria-pressed={view === 'add'} onClick={() => setDrawerView('add')}>
                     Add a shot
                   </button>
@@ -474,6 +512,7 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
               <section hidden={view !== 'add'} aria-labelledby="add-title">
                 <h2 id="add-title">Add a shot</h2>
                 <p className="add-note">Only you will see this shot. It never goes into the demo.</p>
+                <p className="shot-hint">Deni's AI helper is not available right now, so add the shot by hand.</p>
                 <ShotForm submitLabel="Add shot" onSubmit={add} />
               </section>
 
@@ -484,6 +523,18 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
                     <span className="count">
                       {made} made of {shooterShots.length}
                     </span>
+                  )}
+                  {!manualAdd && (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        setDrawerOpen(false)
+                        setCoachOpen(true)
+                      }}
+                    >
+                      Tell Deni about a shot
+                    </button>
                   )}
                 </div>
 
@@ -505,7 +556,11 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
                 {!shots && loading && <p className="state">Loading shots…</p>}
 
                 {shooterShots && shooterShots.length === 0 && !loadError && (
-                  <p className="state">No shots yet. Open "Add a shot" to log your first one, or try the demo to see a full court.</p>
+                  <p className="state">
+                    {manualAdd
+                      ? 'No shots yet. Open "Add a shot" to log your first one, or try the demo to see a full court.'
+                      : 'No shots yet. Tell Deni about your first shot, or try the demo to see a full court.'}
+                  </p>
                 )}
 
                 {shooterShots && shooterShots.length > 0 && (
@@ -525,7 +580,7 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
           </aside>
         </div>
       </main>
-      <Coach coach={coach} context={coachContext} onOpenChange={setCoachOpen} />
+      <Coach coach={coach} chat={chat} aiAvailable={aiAvailable} open={coachOpen} onOpenChange={setCoachOpen} />
     </div>
     </>
   )

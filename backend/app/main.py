@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app import db
-from app.routers import auth, chart, demo, health, shots
+from app.routers import auth, chart, chat, demo, health, history, shots
 
 
 @asynccontextmanager
@@ -52,6 +52,8 @@ app.include_router(auth.router)
 app.include_router(shots.router)
 app.include_router(demo.router)
 app.include_router(chart.router)
+app.include_router(chat.router)
+app.include_router(history.router)
 
 
 def _json_safe(value: Any) -> Any:

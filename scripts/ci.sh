@@ -2,7 +2,8 @@
 # One command that says whether this repo is safe to merge.
 #
 #   scripts/ci.sh            lint, format, tests, mutation score   (about 1 minute)
-#   scripts/ci.sh --docker   ...plus the Docker persistence and kill test
+#                            (backend, ai-service and factory; mutation score is backend only)
+#   scripts/ci.sh --docker   ...plus the Docker persistence/kill test and the Compose stack test
 #   scripts/ci.sh --fast     lint, format and tests only           (a few seconds)
 #
 # The frontend runs when frontend/ exists: npm ci, lint, tests and build, or only lint with --fast.
@@ -25,11 +26,18 @@ step() {  # step "name" command...
 step "ruff check"        uv run ruff check .
 step "ruff format"       uv run ruff format --check .
 step "pytest"            uv run pytest
+step "ai-service ruff check"  uv run --directory ../ai-service ruff check .
+step "ai-service ruff format" uv run --directory ../ai-service ruff format --check .
+step "ai-service pytest"      uv run --directory ../ai-service pytest
+step "factory ruff check"      uv run ruff check ../factory
+step "factory ruff format"     uv run ruff format --check ../factory
+step "factory tests"           uv run pytest ../factory/tests
 if [ "$mode" != "--fast" ]; then
   step "mutation score >= 95%" uv run python ../scripts/mutation_score.py --min 95
 fi
 if [ "$mode" = "--docker" ]; then
-  step "docker persistence + kill test" python3 ../scripts/docker_check.py
+  step "docker persistence + kill test" uv run python ../scripts/docker_check.py
+  step "docker compose stack test"      uv run python ../scripts/compose_check.py
 fi
 
 if [ -f ../frontend/package.json ]; then

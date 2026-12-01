@@ -1,12 +1,10 @@
 import { Suspense, lazy, useEffect, useRef, useSyncExternalStore } from 'react'
 import type { RefObject } from 'react'
-import DeniAvatar from './DeniAvatar'
-import { POKE_SPAM, QUESTIONS, again, answer, poke } from './lines'
-import type { AnswerContext } from './lines'
-import { isChatterOn, setChatterOn, subscribeChatter } from './prefs'
-import { hdSnapshot, hdSupported, setHdWanted, subscribeHd } from './hdVoice'
+import ChatPanel from './ChatPanel'
+import { POKE_SPAM, poke } from './lines'
 import { isVoiceOn, setVoiceOn, speechSupported, subscribeVoice } from './speech'
 import type { CoachApi } from './useCoach'
+import type { ChatApi } from './useChat'
 import { tabTarget } from '../focusTrap'
 import { isMuted, subscribeMuted } from '../game/audio'
 
@@ -19,41 +17,36 @@ const Deni3D = lazy(() => import('./Deni3D'))
 
 interface Props {
   coach: CoachApi
-  context: AnswerContext
+  /** The conversation with him (kept by the app, so it survives closing this view). */
+  chat: ChatApi
+  /** Is his AI helper there? null = not known yet, false = offline. */
+  aiAvailable: boolean | null
   onClose: () => void
   /** Where focus goes when the dialog closes (his face in the corner). Named, because not every browser focuses a clicked button. */
   returnTo: RefObject<HTMLElement | null>
 }
 
 /**
- * The coach up close: the 3D figure on his own floor, what he is saying under him, and the questions to tap.
- * The questions are fixed on purpose: this version has no AI, so he can only answer what he was written to
- * answer, and the note says so.
+ * The coach up close: the 3D figure on his own floor, what he is saying under him, and the chat. The chat is where
+ * shots are added (he proposes them, you press Save) and where you ask about your numbers; his written lines
+ * answer the questions about the app, and everything when his AI helper is offline.
  */
-export default function CoachDialog({ coach, context, onClose, returnTo }: Props) {
+export default function CoachDialog({ coach, chat, aiAvailable, onClose, returnTo }: Props) {
   const { said, talking, visible, say } = coach
   const bodyRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const voiceOn = useSyncExternalStore(subscribeVoice, isVoiceOn, () => true)
-  const hd = useSyncExternalStore(subscribeHd, hdSnapshot, hdSnapshot)
   const muted = useSyncExternalStore(subscribeMuted, isMuted, () => false)
-  const chatterOn = useSyncExternalStore(subscribeChatter, isChatterOn, () => true)
   const mood = talking || visible ? (said?.mood ?? 'idle') : 'idle'
-  const lastQuestion = useRef<string | null>(null)
   const asked = useRef(0)
+  // His latest chat reply is already on the right, so the subtitle would only say it twice.
+  const lastDeni = [...chat.messages].reverse().find((m) => m.role === 'deni' && !m.failed)
+  const repeatsChat = !!said && lastDeni?.text === said.text
   const pokes = useRef<number[]>([])
-
-  function ask(id: (typeof QUESTIONS)[number]['id']) {
-    const line = answer(id, { ...context, n: asked.current++ })
-    // The same question twice in a row gets a remark. (Facts rotate, so they are always new.)
-    say(lastQuestion.current === id && id !== 'fact' ? again(line) : line)
-    lastQuestion.current = id
-  }
 
   function onPoke() {
     const now = Date.now()
     pokes.current = [...pokes.current.filter((t) => now - t < POKE_WINDOW_MS), now]
-    lastQuestion.current = null
     say(pokes.current.length >= POKE_SPAM_COUNT ? POKE_SPAM : poke(asked.current++))
   }
 
@@ -66,7 +59,7 @@ export default function CoachDialog({ coach, context, onClose, returnTo }: Props
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Tab') {
-        const items = [...(bodyRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled)') ?? [])]
+        const items = [...(bodyRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled), input:not(:disabled), summary') ?? [])]
         const active = document.activeElement as HTMLElement | null
         const target = tabTarget(items, active, !!active && items.includes(active), e.shiftKey)
         if (target) {
@@ -88,15 +81,15 @@ export default function CoachDialog({ coach, context, onClose, returnTo }: Props
     <div className="coach-dialog" role="presentation" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="coach-dialog-body" ref={bodyRef} role="dialog" aria-modal="true" aria-labelledby="coach-dialog-name">
         <div className="coach-stage">
-          <span className="coach-stage-number" aria-hidden="true">
-            8
+          <span className="coach-stage-badge" aria-hidden="true">
+            <b>8</b> Forward
           </span>
           <Suspense
             fallback={
               <div className="deni-stage">
-                <div className="deni-stage-flat">
-                  <DeniAvatar mood={mood} talking={talking} />
-                </div>
+                <p className="deni-loading" role="status">
+                  Getting Deni ready…
+                </p>
               </div>
             }
           >
@@ -106,54 +99,52 @@ export default function CoachDialog({ coach, context, onClose, returnTo }: Props
             Drag to turn him round
           </p>
           {/* What he says, as a subtitle. The live region in the corner widget announces it to screen readers. */}
-          {visible && said && (
+          {visible && said && !repeatsChat && (
             <p className={`coach-caption mood-${said.mood}`} key={said.key} aria-hidden="true">
               {said.text}
             </p>
           )}
         </div>
         <div className="coach-panel">
-          <button type="button" className="drawer-close coach-dialog-close" ref={closeRef} onClick={onClose}>
-            <span aria-hidden="true">✕</span>
-            <span className="sr-only">Close the coach</span>
-          </button>
-          <h2 id="coach-dialog-name">Deni Avdija</h2>
-          <p className="coach-panel-sub">Forward, number 8. Your coach here.</p>
-          <ul className="coach-questions" aria-label="Ask Deni">
-            {QUESTIONS.map((q) => (
-              <li key={q.id}>
-                <button type="button" onClick={() => ask(q.id)}>
-                  {q.label}
-                </button>
-              </li>
-            ))}
-          </ul>
-          {(speechSupported() || hdSupported()) && (
-            <button type="button" className="coach-voice" aria-pressed={voiceOn} onClick={() => setVoiceOn(!voiceOn)}>
-              Voice: {voiceOn ? 'on' : 'off'}
-              {voiceOn && muted ? ' (the sound button is off)' : ''}
+          <header className="coach-head">
+            <span className="coach-head-badge" aria-hidden="true">
+              8
+            </span>
+            <div className="coach-head-text">
+              <h2 id="coach-dialog-name">Deni Avdija</h2>
+              <p className={`coach-panel-sub ${aiAvailable === false ? 'offline' : ''}`}>
+                <i className="coach-dot" aria-hidden="true" />
+                {aiAvailable === false ? 'Coach · AI helper offline' : 'Your coach · AI'}
+              </p>
+            </div>
+            {speechSupported() && (
+              <button type="button" className="coach-voice" aria-pressed={voiceOn} onClick={() => setVoiceOn(!voiceOn)}>
+                <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false">
+                  <path d="M4 9v6h4l5 4V5L8 9H4z" fill="currentColor" />
+                  {voiceOn ? (
+                    <path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  ) : (
+                    <path d="M16 9l5 6M21 9l-5 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  )}
+                </svg>
+                <span className="sr-only">
+                  Voice: {voiceOn ? 'on' : 'off'}
+                  {voiceOn && muted ? ' (the sound button is off)' : ''}
+                </span>
+              </button>
+            )}
+            <button type="button" className="drawer-close coach-dialog-close" ref={closeRef} onClick={onClose}>
+              <span aria-hidden="true">✕</span>
+              <span className="sr-only">Close the coach</span>
             </button>
-          )}
-          {hdSupported() && voiceOn && (
-            <button
-              type="button"
-              className="coach-voice"
-              aria-pressed={hd.state === 'ready' || hd.state === 'loading'}
-              onClick={() => setHdWanted(hd.state === 'off' || hd.state === 'failed')}
-              title="A more human voice made on your own device. One-time download of about 90 MB (model from Hugging Face, runtime from a public CDN); what he says is never sent anywhere."
-            >
-              {hd.state === 'off' && 'HD voice: off (one-time 90 MB download)'}
-              {hd.state === 'loading' && `HD voice: downloading ${hd.progress}%`}
-              {hd.state === 'ready' && 'HD voice: on'}
-              {hd.state === 'failed' && 'HD voice: could not load, tap to try again'}
-            </button>
-          )}
-          <button type="button" className="coach-voice" aria-pressed={chatterOn} onClick={() => setChatterOn(!chatterOn)}>
-            Let him chime in: {chatterOn ? 'on' : 'off'}
-          </button>
-          <p className="coach-note">
-            A fan-made coach inspired by Deni Avdija. Not the real Deni, and no AI: his lines are written in advance and use your own shots.
-          </p>
+          </header>
+          <ChatPanel chat={chat} aiAvailable={aiAvailable} />
+          <details className="coach-about">
+            <summary>About Deni</summary>
+            <p className="coach-note">
+              A fan-made coach inspired by Deni Avdija, not the real Deni. His answers come from an AI that is given the numbers from your log, so check anything important.
+            </p>
+          </details>
         </div>
       </div>
     </div>

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { defineConfig } from '@playwright/test'
-import { BACKEND_PORT, BACKEND_URL, BASE_URL, FRONTEND_PORT, assertSafeBackend, assertSafeFrontend, assertSafePorts } from './e2e/env'
+import { AI_PORT, AI_URL, BACKEND_PORT, BACKEND_URL, BASE_URL, FRONTEND_PORT, assertSafeBackend, assertSafeFrontend, assertSafePorts } from './e2e/env'
 
 // Before anything is started: a backend URL or port that points at the real one stops the run here.
 assertSafePorts()
@@ -54,7 +54,7 @@ export default defineConfig({
   projects: [
     {
       name: 'fast',
-      testMatch: ['**/smoke.e2e.ts', '**/api.e2e.ts', '**/auth.e2e.ts', '**/demo.e2e.ts', '**/log-journey.e2e.ts', '**/monkey.e2e.ts'],
+      testMatch: ['**/smoke.e2e.ts', '**/api.e2e.ts', '**/auth.e2e.ts', '**/demo.e2e.ts', '**/log-journey.e2e.ts', '**/chat.e2e.ts', '**/monkey.e2e.ts'],
       // One short monkey seed; the full run does them all.
       grepInvert: /monkey, seed [2-9]/,
     },
@@ -76,12 +76,27 @@ export default defineConfig({
           command: `uv run fastapi run --host 127.0.0.1 --port ${BACKEND_PORT}`,
           cwd: '../backend',
           url: `${BACKEND_URL}/health`,
-          // The tests make a few accounts and log in often, all from one address: the limits that slow down password guessing are
-          // raised here (the real numbers are checked by the backend's own tests).
-          env: { DATABASE_URL: `sqlite:///${dbFile}`, REGISTER_ATTEMPTS: '1000', LOGIN_ATTEMPTS: '1000', LOGIN_FAILURES: '1000' },
+          // The AI service is a stand-in (below). The request limits are raised so the tests are not slowed by them (the limits
+          // themselves are covered by the backend's own tests): the AI helper's, and the ones that slow down password guessing,
+          // since the tests make a few accounts and log in often, all from one address.
+          env: {
+            DATABASE_URL: `sqlite:///${dbFile}`,
+            AI_SERVICE_URL: AI_URL,
+            AI_RATE_LIMIT: '1000',
+            REGISTER_ATTEMPTS: '1000',
+            LOGIN_ATTEMPTS: '1000',
+            LOGIN_FAILURES: '1000',
+          },
           // Never reuse a server that is already there: it could be one with real data.
           reuseExistingServer: false,
           timeout: 60_000,
+        },
+        {
+          command: 'node e2e/fake-ai.mjs',
+          url: `${AI_URL}/health`,
+          env: { E2E_AI_PORT: String(AI_PORT) },
+          reuseExistingServer: false,
+          timeout: 30_000,
         },
         {
           command: `npm run dev -- --host 127.0.0.1 --port ${FRONTEND_PORT} --strictPort`,

@@ -16,7 +16,7 @@ from pydantic import (
 from sqlmodel import Field as SQLField
 from sqlmodel import SQLModel
 
-from app.models import _printable_text
+from app.models import printable_text
 
 USERNAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]{3,30}")
 MIN_PASSWORD = 10
@@ -83,7 +83,7 @@ def _username(value: str) -> str:
 
 def _password(value: str) -> str:
     # Passwords are never trimmed: a space at the end is part of the password.
-    _printable_text(value)
+    printable_text(value)
     if value.casefold() in COMMON_PASSWORDS:
         raise ValueError("that password is too common, pick another one")
     return value

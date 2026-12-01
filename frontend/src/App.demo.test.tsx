@@ -22,6 +22,9 @@ const listShots = vi.fn(async () => ({ shots: mine, truncated: false }))
 const listDemoShots = vi.fn(async () => demoShots)
 const createShot = vi.fn(async (input: ShotInput) => ({ ...make(99, 'yuly'), ...input, id: 99 }))
 const updateShot = vi.fn()
+// The AI helper: offline by default, so the by-hand form is on offer (these tests are about the form).
+const chatAvailable = vi.fn(async () => false)
+const sendChat = vi.fn(async (..._a: unknown[]) => ({ reply: 'Hi.', proposals: [], model: 'test' }))
 const deleteShot = vi.fn()
 vi.mock('./api', async (importOriginal) => {
   const real = await importOriginal<typeof import('./api')>()
@@ -29,6 +32,10 @@ vi.mock('./api', async (importOriginal) => {
     ...real,
     listShots: () => listShots(),
     listDemoShots: () => listDemoShots(),
+    chatAvailable: () => chatAvailable(),
+    getChatHistory: async () => [],
+    sendChat: (...a: unknown[]) => sendChat(...a),
+    deleteChatHistory: async () => {},
     createShot: (input: ShotInput) => createShot(input),
     updateShot: (...a: unknown[]) => updateShot(...a),
     deleteShot: (...a: unknown[]) => deleteShot(...a),
@@ -62,6 +69,9 @@ beforeEach(() => {
   listShots.mockClear()
   listDemoShots.mockClear()
   createShot.mockClear()
+  chatAvailable.mockReset()
+  sendChat.mockClear()
+  chatAvailable.mockResolvedValue(false)
   vi.stubGlobal('ResizeObserver', FakeObserver)
   vi.stubGlobal('IntersectionObserver', FakeObserver)
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }))
@@ -136,6 +146,26 @@ describe('a new account', () => {
     expect(shotsDrawer().className).toBe('drawer open')
     expect(within(shotsDrawer()).getByRole('heading', { name: 'Add a shot' })).toBeTruthy()
     expect(within(shotsDrawer()).getByRole('button', { name: 'Add shot' })).toBeTruthy()
+  })
+
+  it('with Deni\'s AI helper there, ADD YOUR FIRST SHOT opens his chat instead of the form', async () => {
+    chatAvailable.mockResolvedValue(true)
+    await open()
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'ADD YOUR FIRST SHOT' }))
+    expect(await screen.findByRole('dialog', { name: 'Deni Avdija' })).toBeTruthy()
+    expect(shotsDrawer().className).toBe('drawer')
+  })
+
+  it('Deni keeps talking about the account while the demo is on: his numbers are yours, not the demo\'s', async () => {
+    chatAvailable.mockResolvedValue(true)
+    mine = [make(1, 'yuly'), make(2, 'yuly')]
+    await open()
+    await userEvent.setup().click(demoButton())
+    await userEvent.setup().click(screen.getByRole('button', { name: /Open Deni/ }))
+    await userEvent.setup().type(await screen.findByRole('textbox', { name: 'Message to Deni' }), 'hi{Enter}')
+    await waitFor(() => expect(sendChat).toHaveBeenCalled())
+    const stats = sendChat.mock.calls[0]![1] as { player: string; attempts: number }
+    expect(stats).toMatchObject({ player: 'yuly', attempts: 2 })
   })
 
   it('the welcome goes away once there is a shot', async () => {

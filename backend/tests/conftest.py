@@ -1,6 +1,7 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import date
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine
@@ -8,6 +9,7 @@ from sqlalchemy.pool import StaticPool
 from sqlmodel import Session, SQLModel, create_engine
 
 from app import security
+from app.ai import chat_limiter, get_ai_client, status_cache
 from app.db import get_session
 from app.main import app
 from app.models import Shot
@@ -115,3 +117,44 @@ def add_shot(client: TestClient, **fields) -> Shot:
     client.db.commit()  # type: ignore[attr-defined]
     client.db.refresh(shot)  # type: ignore[attr-defined]
     return shot
+
+
+@pytest.fixture(autouse=True)
+def _clean_ai_settings(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """No developer setting and no earlier test may leak into a notes test."""
+    monkeypatch.delenv("AI_SERVICE_URL", raising=False)
+    monkeypatch.delenv("AI_SERVICE_TOKEN", raising=False)
+    chat_limiter.reset()
+    status_cache.reset()
+    yield
+    chat_limiter.reset()
+    status_cache.reset()
+
+
+@pytest.fixture
+def fake_ai(client: TestClient) -> Callable[..., list[httpx.Request]]:
+    """Stand in for the AI service: `fake_ai(handler)` answers its requests.
+
+    Returns the list of requests the backend sent, so a test can inspect them. Nothing
+    ever reaches the network. (It depends on `client`, which clears the overrides.)
+    """
+
+    def install(
+        handler: Callable[[httpx.Request], httpx.Response],
+    ) -> list[httpx.Request]:
+        seen: list[httpx.Request] = []
+
+        def recording(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return handler(request)
+
+        async def fake_client():
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(recording)
+            ) as fake:
+                yield fake
+
+        app.dependency_overrides[get_ai_client] = fake_client
+        return seen
+
+    return install

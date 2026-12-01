@@ -22,7 +22,17 @@ export interface Shot extends ShotInput {
   shot_type: ShotType
 }
 
-export type ErrorKind = 'unreachable' | 'timeout' | 'invalid' | 'not_found' | 'server' | 'unauthorized' | 'conflict' | 'rate_limited'
+export type ErrorKind =
+  | 'unreachable'
+  | 'timeout'
+  | 'invalid'
+  | 'not_found'
+  | 'server'
+  | 'unauthorized'
+  | 'conflict'
+  | 'rate_limited'
+  | 'unavailable'
+  | 'cancelled'
 
 export class ApiError extends Error {
   kind: ErrorKind
@@ -66,6 +76,9 @@ export const BACKEND_URL = (
 // A browser fetch has no separate connect timeout, so one deadline covers the whole
 // call, including reading the reply.
 export const TIMEOUT_MS = 10_000
+// Reading notes goes through an AI model, which can take a while. The deadlines are nested so the
+// inner one fires first (30 s a model call, 60 s the AI service, 70 s the backend, then this 90 s).
+export const CHAT_TIMEOUT_MS = 90_000
 export const PAGE_SIZE = 100 // the backend's maximum page
 export const MAX_PAGES = 50 // 5000 shots; past this the list is marked truncated
 
@@ -105,11 +118,20 @@ interface Options {
   anonymous?: boolean
   /** Logging out: a 401 only means the login was already over, which is what was asked for, so nobody is told. */
   quiet401?: boolean
+  /** The deadline for the whole call; defaults to TIMEOUT_MS. */
+  timeoutMs?: number
+  /** Show the backend's own `detail` sentence for 429, 502, 503 and 504 (it writes them for people). */
+  useDetail?: boolean
+  /** Lets the caller give up early: the call then fails with kind 'cancelled'. */
+  signal?: AbortSignal
 }
 
 async function request<T>(path: string, init: RequestInit = {}, options: Options = {}): Promise<T> {
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs ?? TIMEOUT_MS)
+  const giveUp = () => controller.abort()
+  if (options.signal?.aborted) giveUp()
+  else options.signal?.addEventListener('abort', giveUp, { once: true })
   try {
     const hasBody = init.body !== undefined
     const response = await fetch(BACKEND_URL + path, {
@@ -140,6 +162,11 @@ async function request<T>(path: string, init: RequestInit = {}, options: Options
       const message = typeof detail?.message === 'string' ? detail.message : 'That is already used.'
       throw new ApiError('conflict', message, field)
     }
+    // The AI helper's own sentences (busy, offline, too slow) are written for people: show them as they are.
+    if (options.useDetail && [429, 502, 503, 504].includes(response.status)) {
+      const detail = (body as { detail?: unknown } | undefined)?.detail
+      if (typeof detail === 'string') throw new ApiError('unavailable', detail)
+    }
     if (response.status === 429) {
       const wait = waitFrom(response)
       throw new ApiError('rate_limited', `Too many attempts. Try again in ${wait ?? 'a few'} seconds.`)
@@ -153,15 +180,14 @@ async function request<T>(path: string, init: RequestInit = {}, options: Options
     throw new ApiError('server', `The server had a problem (status ${response.status}). Try again.`)
   } catch (error) {
     if (error instanceof ApiError) throw error
+    if (options.signal?.aborted) throw new ApiError('cancelled', 'The request was cancelled.')
     if (controller.signal.aborted) {
       throw new ApiError('timeout', 'The server took too long to answer. Try again.')
     }
-    throw new ApiError(
-      'unreachable',
-      `Can't reach the backend at ${BACKEND_URL}. Is it running?`,
-    )
+    throw new ApiError('unreachable', `Can't reach the backend at ${BACKEND_URL}. Is it running?`)
   } finally {
     clearTimeout(timer)
+    options.signal?.removeEventListener('abort', giveUp)
   }
 }
 
@@ -202,6 +228,120 @@ export function updateShot(id: number, input: ShotInput): Promise<Shot> {
 
 export function deleteShot(id: number): Promise<void> {
   return request<void>(`/shots/${id}`, { method: 'DELETE' })
+}
+
+/** A shot the AI found in the conversation. NOT saved: the player confirms it first. */
+export interface ProposedShot {
+  x: number
+  y: number
+  made: boolean
+  game_date: string
+  note: string
+  /** The player's words it came from. */
+  quote: string
+  /** Worked out by the backend from x and y, like for any saved shot. */
+  zone: string
+  shot_type: ShotType
+}
+
+/** One message of the conversation, as the backend wants it. */
+export interface ChatTurn {
+  role: 'user' | 'deni'
+  text: string
+}
+
+/** The league's numbers in here are ESTIMATES (see court/nba.ts); the app computes everything else. */
+export interface ZoneStat {
+  zone: string
+  attempts: number
+  made: number
+  pct: number | null
+  nba_pct: number
+}
+
+/** What the app worked out from the player's log: the only numbers the AI may state. */
+export interface StatsSummary {
+  player: string
+  attempts: number
+  made: number
+  fg_pct: number | null
+  three_attempts: number
+  three_made: number
+  three_pct: number | null
+  zones: ZoneStat[]
+  nba_fg: number
+  nba_three: number
+}
+
+export interface ChatReply {
+  /** What Deni says. */
+  reply: string
+  /** Shots the player described, for them to Save or Discard. Empty for plain chat. */
+  proposals: ProposedShot[]
+  /** Which model answered. "test" means a fake one. */
+  model: string
+}
+
+/** The most messages the backend takes with a new one. */
+export const MAX_TURNS = 12
+
+/**
+ * How many the app really sends: the newest six (three exchanges). Every message re-sends the whole conversation, and the
+ * free AI model allows 8,000 tokens a minute, so a long history is paid for again with each new message.
+ */
+export const SENT_TURNS = 6
+
+/**
+ * Ask the backend (which asks the AI service) for Deni's reply to the last message of `messages`. Saves nothing.
+ * `today` is the player's own date, so "yesterday" is theirs.
+ */
+export async function sendChat(
+  messages: ChatTurn[],
+  stats: StatsSummary | null,
+  today: string,
+  signal?: AbortSignal,
+): Promise<ChatReply> {
+  const result = await request<ChatReply>(
+    '/chat',
+    {
+      method: 'POST',
+      body: JSON.stringify({ messages, ...(stats ? { stats } : {}), today }),
+    },
+    { timeoutMs: CHAT_TIMEOUT_MS, useDetail: true, signal },
+  )
+  if (!result || typeof result.reply !== 'string' || !Array.isArray(result.proposals)) {
+    throw new ApiError('server', 'The server sent a reply this app could not read. Try again.')
+  }
+  return result
+}
+
+/**
+ * Is Deni's AI helper there right now? The backend answers `{available}` and never fails; if even the backend is
+ * unreachable the answer is "not available" too, so the manual form shows and shots can still be added.
+ */
+export async function chatAvailable(): Promise<boolean> {
+  try {
+    const result = await request<{ available?: unknown }>('/chat/status')
+    return result?.available === true
+  } catch {
+    return false
+  }
+}
+
+/** The saved conversation of the logged-in account, oldest first. Throws an ApiError when it cannot be read. */
+export async function getChatHistory(signal?: AbortSignal): Promise<ChatTurn[]> {
+  const result = await request<{ lines?: unknown }>('/chat/history', {}, { signal })
+  if (!result || !Array.isArray(result.lines)) {
+    throw new ApiError('server', 'The server sent a reply this app could not read. Try again.')
+  }
+  return (result.lines as ChatTurn[]).filter(
+    (line) => (line?.role === 'user' || line?.role === 'deni') && typeof line.text === 'string' && line.text !== '',
+  )
+}
+
+/** Start over: the backend forgets the saved conversation of the logged-in account. */
+export async function deleteChatHistory(): Promise<void> {
+  await request<void>('/chat/history', { method: 'DELETE' })
 }
 
 // --- accounts ---------------------------------------------------------------------------

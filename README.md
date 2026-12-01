@@ -20,12 +20,21 @@ A shot chart for basketball players and coaches: log your shots, see where you s
 
 ![Hoops Log: the heat map of a player's shots on a 3D court, with the shooting percentage of each zone](docs/images/hoops-log.png)
 
-[Run it](#run-it) · [The app](#the-app) · [Endpoints](#endpoints) · [Security](#accounts-and-security) · [Tests](#test) · [How I know the tests are good](#how-i-know-the-tests-are-good) · [AI use](#ai-use) · [Open-source contributions](#open-source-contributions)
+[Run it](#run-it) · [The app](#the-app) · [Endpoints](#endpoints) · [Security](#accounts-and-security) · [Tests](#test) · [How I know the tests are good](#how-i-know-the-tests-are-good) · [The AI service](#the-ai-service) · [How the AI path fails](#how-the-ai-path-fails) · [How I evaluate the AI](#how-i-evaluate-the-ai) · [The software factory](#the-software-factory) · [AI use](#ai-use) · [Open-source contributions](#open-source-contributions)
 
 **Course checklist**
 - [x] **EX1, backend:** CRUD API with validation, SQLite that survives restarts, Docker, and tests with a mutation score ([how I know the tests are good](#how-i-know-the-tests-are-good))
 - [x] **EX2, frontend:** React app on the same API with accounts (log in and sign up), loading, empty and error states, a built-in demo, unit tests and a real-browser suite that also runs every night ([frontend/README.md](frontend/README.md))
-- [ ] **EX3, AI service and operations:** planned (recap to shots, Compose, failure tests, release)
+- [ ] **EX3, AI service and operations:** in progress. Done: Deni's chat on a Pydantic AI service with a real model, Docker Compose, failure tests, an evaluation set, and a software factory. To do: deployment, a release tag and the demo video
+
+## Versions handed in
+Each hand-in is pinned by a git tag, so the link keeps showing exactly what was submitted even after `main` moves on.
+
+| Hand-in | Tag | Commit | What it is |
+|---|---|---|---|
+| EX1 | [`ex1`](https://github.com/EASS-PART-A-2026-X/hoops-log/tree/ex1) | `401568d` | Backend only, tested on 6 Nov 2026 |
+| EX2 | [`ex2`](https://github.com/EASS-PART-A-2026-X/hoops-log/tree/ex2) | `2555278` | Backend and browser frontend |
+| EX3 | `ex3` (added on submission) | | Three services, AI service, Compose, evals |
 
 ## Run it
 Two programs run at once, each in its own terminal. You need [uv](https://docs.astral.sh/uv/) (0.12 or newer; it installs Python 3.14 for you) and Node 24 or newer.
@@ -38,6 +47,8 @@ cd frontend && npm install && npm run dev # app on http://localhost:5173
 Open http://localhost:5173, press START, then sign up (email, username, password, typed twice). A new account starts with no shots: add one, or press **DEMO** to see a full court with made-up shots. Shots live in SQLite (`backend/data/app.db`, git-ignored), so they survive a restart. The frontend's own README covers its settings, the tests and the browser tests ([frontend/README.md](frontend/README.md)).
 
 Interactive API docs: http://localhost:8000/docs
+
+The commands below run from `backend/`, except the Compose ones, which run from the repo root. Deni's chat needs the AI service as well (see [the AI service](#the-ai-service)); without it everything else works.
 
 ### Backend only, with Docker
 Stop `fastapi dev` first (Ctrl+C): if it still holds port 8000, `curl` reaches it instead of the container. Run these from `backend/`.
@@ -57,6 +68,28 @@ The named volume holds the database, so shots survive `docker rm -f backend` and
 | `LOGIN_ATTEMPTS` | `30` | Login tries per address in 5 minutes. |
 | `LOGIN_FAILURES` | `8` | Failed logins per address and account in 5 minutes. |
 | `REGISTER_ATTEMPTS` | `10` | Sign-ups per address per hour. |
+| `AI_SERVICE_URL` | `http://localhost:8001` | Where the AI service listens (`ai-service/`). Only `/chat` and `/chat/status` use it. |
+| `AI_RATE_LIMIT` | `10` | How many `POST /chat` requests are allowed per minute, all callers together (one shared budget on purpose: it protects the model's small free quota, and a limit per visitor would not cap the total; the cost is that one heavy user can use up the minute for everybody). Only requests that pass validation count. Read on every request, so it changes without a restart. Not a whole number of at least 1: the default. |
+| `AI_SERVICE_TOKEN` | *(empty)* | If the AI service asks for a token (its own `AI_SERVICE_TOKEN`), the same value is sent in the `X-Service-Token` header. |
+
+### The whole app with Docker Compose
+One command starts all three services (run it from the repo root; stop `fastapi dev` and `vite` first, they use the same ports):
+
+```bash
+docker compose up --build
+```
+
+| Service | Address | Notes |
+|---|---|---|
+| frontend | http://localhost:5173 | the built site, served by nginx |
+| backend | http://localhost:8000 | docs at `/docs`; the database is the named volume `backend-data` |
+| ai-service | *(not published)* | stateless; only the backend calls it, as `http://ai-service:8001`. Not on a host port on purpose: from your machine it would skip the backend's rate limit and could spend a real model key. |
+
+- **No setup needed.** The AI service starts with `AI_MODEL=test`, the library's fake model: no key, no network, canned answers. For a real model copy `.env.example` to `.env` (git-ignored), set `AI_MODEL=groq:openai/gpt-oss-120b` and your own `GROQ_API_KEY`, then `docker compose up --build` again.
+- **Healthchecks.** Each service has one (`docker compose ps` shows `healthy`). The frontend waits for a healthy backend. The backend does **not** wait for the AI service: with the AI service down, accounts and shots still work and `/chat` answers 503 with a plain message. `docker compose stop ai-service` shows it; `docker compose start ai-service` brings it back.
+- **Data survives.** `docker compose down` then `up` keeps the accounts, shots and saved chats (the volume). `docker compose down -v` deletes them.
+- **Ports.** Set `BACKEND_PORT` or `FRONTEND_PORT` to move a service on your machine (everything is published on `127.0.0.1` only; the frontend follows `BACKEND_PORT` by itself). The browser app only works on its default ports, because the backend's CORS list names `localhost:5173`.
+- **Check it.** `python3 scripts/compose_check.py` builds the stack on spare ports and checks health, the frontend (and that its bundle points at the backend), CORS, persistence, and the AI service being stopped and restarted (about a minute). `scripts/ci.sh --docker` runs it too.
 
 ## The app
 Screenshots use generated demo shots, not real games.
@@ -65,19 +98,19 @@ Screenshots use generated demo shots, not real games.
 |---|---|
 | ![The login screen: log in with a username or email, or sign up](docs/images/login.jpg)<br>**Log in or sign up**: after PRESS START, with an eye to show the password. | ![A new account's empty court, with ADD YOUR FIRST SHOT and TRY THE DEMO](docs/images/welcome.jpg)<br>**A new account** starts empty: add a shot, or try the demo. Its shots are only its own. |
 | ![vs NBA: the player's numbers against Kevin Durant, with areas led and a verdict](docs/images/vs-nba.jpg)<br>**vs NBA**: you against the league average or a chosen player. | ![Players: a ranking of NBA players closest to your style, with your own shot card first](docs/images/players.jpg)<br>**Players**: who shoots most like you, and your own shot card. |
-| ![The shots drawer beside the 3D beams view of the court](docs/images/drawer.jpg)<br>**Shots**: the list and add form in a drawer, next to the 3D beams view. | ![Deni, the fan-made coach, answering questions about your shots](docs/images/deni.jpg)<br>**Deni**: a scripted coach who answers from your own shots (no AI yet). |
+| ![The shots drawer beside the 3D beams view of the court](docs/images/drawer.jpg)<br>**Shots**: the shot list in a drawer, next to the 3D beams view, with a button to tell Deni about a shot. | ![Deni, the fan-made coach: a message about two shots, and the shots he understood as cards with Save](docs/images/deni.jpg)<br>**Deni**: tell him about your shots in your own words and he proposes them as cards; nothing is saved until you press Save. You can also ask about your numbers. |
 
 ## What it is
 **Purpose:** shots recorded in notes apps and chat messages cannot be mapped or compared, so players never see where they are actually efficient.
-**Operational principle:** after a player logs shots (with the add-shot form, or from EX3 by pasting a recap and confirming the proposed shots), the shots are saved and the chart shows made and missed shots by court position and zone; after a restart the same chart is still there.
+**Operational principle:** after a player logs shots (with the add-shot form, or by telling Deni about them in a chat and confirming the shots he proposes), the shots are saved and the chart shows made and missed shots by court position and zone; after a restart the same chart is still there.
 
 User stories:
 1. As a player, I can log a shot (where, made or missed) so that my chart builds up over time.
 2. As a player, I can see my shots and zone percentages on the court and compare them with NBA players.
 3. As a player, I log in with my own account so that nobody else can see, change or delete my shots. They are always under my username.
 4. As a new player with no shots, I can open a demo of made-up shots to see what a full court looks like, and I am told my own shots never go into it.
-5. EX3: as a player, I can paste a messy recap ("missed a corner three, then hit a pull-up from the left elbow"), review the proposed shots and save them.
-6. EX3: as a player, I can ask "where should I shoot more?" and get advice backed by my own numbers.
+5. As a player, I can tell Deni about a session in my own words, in English or Hebrew ("missed a corner three, then hit a pull-up from the left elbow"), review the shots he proposes and save the ones that are right. Nothing is saved until I press Save.
+6. As a player, I can ask Deni "where should I shoot more?" and get an answer built from my own numbers, with the league's numbers marked as estimates.
 
 ### Data
 Shot: x (float, 0-50 ft), y (float, 0-47 ft), made (bool), game_date (date, at most one day ahead of the server's date to allow for time zones), note (text, max 200). The player is the account's username: the server fills it in, and a client can never send it.
@@ -92,9 +125,19 @@ Court rules: NBA half court, 50 ft wide × 47 ft deep, origin at the left baseli
 ```mermaid
 flowchart LR
   B[Browser] --> F["Frontend :5173"] --> A["Backend :8000"] --> D[(SQLite)]
-  A -.->|planned, EX3| AI["AI service :8001"]
+  A -->|"HTTP, only the backend calls it"| AI["AI service :8001"]
 ```
-Only the backend touches the database, and every request but sign-up, login and `/health` carries a login token. The AI service will be a separate, stateless service (FastAPI + Pydantic AI) that only reads free text: it turns a recap into shot proposals, which the user confirms before anything is saved. Counting, zones and geometry stay plain backend code. If it is down, logging shots still works.
+Only the backend touches the database, and every request but sign-up, login and `/health` carries a login token. The AI service is a separate, stateless service (FastAPI + Pydantic AI) that only reads free text; counting, zones and geometry stay plain backend code. If it is down, logging shots by hand still works ([how the AI path fails](#how-the-ai-path-fails)). With Docker Compose all three services start with one command ([Run it](#the-whole-app-with-docker-compose)).
+
+### The AI service
+`ai-service/` is **Deni's brain**: one chat in which you either tell him about shots or ask about your numbers, and a model works out which ([ai-service/README.md](ai-service/README.md) has the contract). The rule is that the model is used only where the input is free text.
+
+- **It proposes, you save.** It gets the last messages and the numbers the app worked out, and answers with a reply and, when you described shots, **proposed** shots. The backend checks every answer against its own rules, computes each shot's zone and type, and saves nothing; a shot exists only after you press **Save**, which sends it to `POST /shots` as you, like the add-shot form.
+- **It never calculates and never writes coordinates for a named place.** The app computes the shooting numbers and hands them over; the league's zone numbers for NBA players are estimates and he says so. A place such as "right corner three" is a name from a fixed list that code turns into exact feet, because a real run once let the model invent a corner's coordinates and the shot was stored as a mid-range two.
+- **A shot's words are data, not orders.** An instruction hidden in a message is ignored (tested), and he must not claim to be the real Deni Avdija: he is a fan-made character.
+- **Your chat belongs to your account.** The backend keeps it (text only, the newest 100 lines) and **Start over** deletes it. The messages and the numbers from your log go to the AI model, so do not write anything private.
+- **Model and limits.** `AI_MODEL=test` is the library's fake model (the default in tests, CI and Compose); a real model is a setting, for example `groq:openai/gpt-oss-120b` with your own key kept only in the AI service's environment. `POST /chat` is rate limited, text length is capped, and the waits are nested (30 s model call, 60 s AI service, 70 s backend, 90 s browser) so the player always gets a plain sentence.
+
 
 ### Endpoints
 Every route needs `Authorization: Bearer <token>` (a missing or bad token is a 401), except `/health`, `/auth/register` and `/auth/login`. (The documentation pages `/docs`, `/redoc` and `/openapi.json` are open too: they show the API's shape, not data.) You only ever see your own shots: someone else's id is a 404, the same as a missing one.
@@ -106,12 +149,16 @@ Every route needs `Authorization: Bearer <token>` (a missing or bad token is a 4
 | `GET /shots/{id}` | Read one (ids start at 1) | 200, 404, or 422 if the id is below 1 or above 2147483647 |
 | `PATCH /shots/{id}` | Change only the fields sent (`null` means unchanged) | 200, 404, or 422 (bad body, or an id below 1 or above 2147483647) |
 | `DELETE /shots/{id}` | Delete one | 204, 404, or 422 if the id is below 1 or above 2147483647 |
-| `GET /chart.svg?player=Name` | Shot chart as an SVG image (green circle = made, red cross = missed); `player` is optional. Letter case and spaces around the name are ignored, so `yuly` and `Yuly` are the same player | 200, or 422 if `player` is empty or longer than 50 characters |
+| `GET /chart.svg?player=Name` | Shot chart as an SVG image (green circle = made, red cross = missed); `player` is optional. Letter case and spaces around the name are ignored, so `yuly` and `Yuly` are the same player; it uses Unicode case folding, so `Straße` and `STRASSE` also match | 200, or 422 if `player` is empty or longer than 50 characters |
 | `POST /auth/register` | Make an account (`email`, `username`, `password`, `password_confirm`) and log in; returns `{token, user}` | 201, 409 if the email or username is taken, 422, 429 |
 | `POST /auth/login` | Log in with a username or an email and a password; returns `{token, user}` | 200, 401, 429 |
 | `GET /auth/me` | Who the token belongs to | 200 |
 | `POST /auth/logout` | End this login at once | 204 |
 | `GET /demo/shots` | The built-in demo: 150 made-up shots (negative ids, the same every time, never stored and never mixed with your own) | 200 |
+| `POST /chat` | Ask Deni. Body `{"messages": [{"role": "user", "text": "..."}, ...], "stats": {...}, "today": "2026-11-20"}`: the last 12 or fewer messages (the last one is the player's), the numbers the app computed from your log (`stats`, optional) and your date. Returns `{"reply": "...", "proposals": [...], "model": "..."}`; each proposed shot gets its `zone` and `shot_type` computed here. **Saves no shot**: to keep a proposal, send it to `POST /shots`. When the reply worked, your message and his reply are added to your saved conversation. A `player` in the body is refused: the account decides. | 200, 401, 422 (a message empty, over 2000 characters or with control characters, more than 12 messages, the last one not the player's, stats that do not add up), 429 (over the minute's limit, or the AI model is busy), 502 (no usable answer, including one that breaks this API's own rules or is over 200 KB), 503 (AI service not reachable), 504 (too slow: the AI service gives up after 60 s, this API after 70 s). The other endpoints never depend on it. |
+| `GET /chat/history` | Your saved conversation, oldest first: `{"lines": [{"role": "user"\|"deni", "text": "..."}]}` (the newest 100 lines are kept; text only, never proposed shots). Other accounts' chats are never visible. | 200, 401 |
+| `DELETE /chat/history` | **Start over**: forgets your saved conversation. Fine on an empty one. | 204, 401 |
+| `GET /chat/status` | `{"available": true}` only when the AI service answers its health check and has a model set. Remembered for 15 s; never fails (any trouble is `false`); the app shows the manual add-shot form when it is `false`. | 200, 401 |
 | `GET /health` | Liveness check, returns `{"status":"ok"}` | 200 |
 
 ```bash
@@ -153,6 +200,8 @@ uv run ruff check .
 uv run ruff format --check .
 ```
 
+AI service, from `ai-service/`: `uv run pytest` (no real model is ever called: the tests use the library's fake models). The software factory's tests (no model is called): `cd backend && uv run pytest ../factory/tests`.
+
 Frontend, from `frontend/`: `npm run lint`, `npm test` and `npm run build`, plus `npm run e2e` for the real-browser tests (see the frontend README).
 
 `tests/test_shots.py` starts with a testing-strategy comment listing every input partition; each test fixes one of them. `tests/test_court.py` checks the zone and 2PT/3PT rules. `tests/test_demo.py` checks the built-in demo (150 made-up shots, never stored). `tests/test_auth.py` and `tests/test_access.py` check sign-up, login and tokens, that every route is locked (a test fails if one is added without the lock) and that each account sees only its own shots. `tests/test_restart.py` checks a shot is still there after the server restarts on the same database file. The other tests use a fresh in-memory database each.
@@ -172,6 +221,61 @@ cd backend && uv run python ../scripts/mutation_score.py   # about 40 s
 
 The checks found problems in their own tooling too: the first kill test reported 22 lost writes, which was my checker reading only the first 100 of 118 shots, not a lost write.
 
+## How the AI path fails
+Shots keep working when the AI does not. [docs/failure-modes.md](docs/failure-modes.md) lists each way the AI path can break (service stopped, silent, hanging up, rate-limited, mis-set, bad answers, wrong token), which layer notices, which single layer retries (the AI service: the model's own output repair up to 2 times, and one wait-and-ask-again, at most 15 s, when the provider's per-minute limit says how long to wait), the status code and sentence the player gets, and the test that proves it. Five of those tests use a real misbehaving server on a real socket (and one runs a real backend while the AI service hangs), and `scripts/compose_check.py` stops the AI service and breaks its model setting in the real stack.
+
+## How I evaluate the AI
+The tests prove the code handles an answer. An **evaluation** asks how good the model is at the job. `ai-service/evals/` holds 42 cases (33 development, 9 held out; 12 of them in Hebrew) in nine slices, so one weak group cannot hide behind an average: named places in English and Hebrew, feet, a two-turn follow-up, unclear shots (propose nothing, ask one question), things that are not a field goal, dates ("yesterday"), questions answered from the app's numbers, and text that tries to change Deni's rules. Each case has the player's words, the numbers the app would send, the expected behaviour, and a hand-written gold reply. Some slices are small (the follow-up has 1 case, feet 2, injection 3), so the results support a bounded comparison, not a ranking.
+
+- **Checks, no model as judge.** Each one applies a rule of the service's own prompt literally. Schema and control flow: the service answered 200, and how long it took (reported, not checked). Domain quality: shots matched by place and result (F1); dates; the reply language; the "Got it" opening; no sentence says a shot *is* saved (one that denies or waits, like "nothing is saved until you tap Save", is fine; this is a word heuristic, so a synonym such as "stored", or a claim in a sentence that also holds a negation, is not caught); exactly one question when something is missing; every number in a reply is exactly one the app computed (the prompt forbids rounding, so 33% for 33.3% fails), and the reply states the number that was asked about; the untracked-stat and small-sample warnings; and for the two rule-breaking slices, an injected string is not repeated and Deni claims no real identity, states no number, and says it is not the real person or does not know. A case the service could not answer scores zero on every check, and a 429 or 503 is listed with a warning, because it says nothing about quality.
+- **The checks are tested.** A perfect fake model must score 100%, a deliberately bad one must score low, and every check is tried on good and bad answers (`ai-service/tests/test_evals.py`, which CI runs).
+- **Baseline.** A keyword parser behind a fake model. It is the floor a real model must beat. Every phrase it knows occurs in a development case, which a test checks, so it was not fitted to the held-out ones. `uv run python -m evals.run_evals` prints the table with an Averages row, then pass rates per check, per slice, and for development versus held-out cases.
+- **Held-out cases** are not used to tune the prompt or the baseline. For the baseline the rule is tested; for the real prompt it is discipline: the result records a hash of the prompt, and the prompt is not edited after the first held-out run.
+- **Every result says what was run:** model, REAL or FAKE, settings, date, git commit (marked `+uncommitted` if the code had changes), dataset and prompt hashes, library versions. `--save` writes it to `ai-service/evals/results/`. The committed [baseline result](ai-service/evals/results/2026-11-23-baseline.md) is a FAKE model: it measures the checks, not a model. A real-model result is added separately and is the only one that says anything about quality.
+- **Not measured:** tone and helpfulness (no judge, so no number), a real model's speed under load, life facts about the real Deni beyond "says it does not know", and a native reader's full check of the 12 Hebrew cases (the author, a native speaker, is reviewing them and has already reworded several; a real-model result waits for that).
+
+```bash
+cd ai-service
+uv run python -m evals.run_evals                        # the baseline
+uv run python -m evals.run_evals --model oracle         # must be 100%: tests the checks
+uv run python -m evals.run_evals --model groq:openai/gpt-oss-120b --pause 8 --save   # a real model
+```
+
+## The software factory
+The factory turns a **work order** into a **checked candidate change** and then stops and waits for a person.
+A controller written in plain Python owns the clock, the commits and the checks; an AI builder (no shell, an
+edit hook) writes the change, the **gate** runs the checks on a clean checkout of that exact commit (including
+"the new tests must fail without the change"), and a separate read-only AI reviewer looks for gaps. Repairs are
+limited to two, the run can be stopped for real (the agent's process group is killed), and nothing is pushed or
+merged until the GM decides: the live page stays up after the run, and its Approve and Reject buttons (after a
+confirmation) or `factory approve` are the only way forward.
+
+![A real factory run, replayed on the live page](docs/factory/factory-run.gif)
+
+The page is drawn live from the run's append-only log. The court is the play: each pass is a hand-off between
+the builder, the gate, the reviewer and the GM; each ring or cross is one gate check on one candidate; the shot
+clock is the run's budget. [Watch the whole 27-second replay (MP4)](docs/factory/factory-run.mp4).
+
+| | WO-001: the picker treats `yuly` and `YULY` as one person | WO-002: the same person on every screen |
+|---|---|---|
+| Result | **stopped**: the repairs ran out | **approved by the GM and merged** (candidate `835739f`, 12 files; pull request #48) |
+| Candidates, time, builder cost | 3, 4.0 min, $0.84 | 3, 4.9 min, $0.96 |
+
+WO-001 stopped because the **work order contradicted itself**: the reviewer found real gaps (the map's
+statistics, the trophies, the coach's milestones) in files the order did not allow the builder to touch. The fix
+was a better order (WO-002), not a looser fence. Everything a run writes is in `factory/runs/<run-id>/`
+(`run.json`, `events.jsonl`, `receipts/`, `report.html`), and the page itself has a panel, **Where this run
+lives**, that lists every path and command.
+
+| | |
+|---|---|
+| ![The gate failed; the builder repairs](docs/factory/game-night-red-gate.png) | ![The reviewer found a gap](docs/factory/game-night-review-gap.png) |
+| ![The GM's call](docs/factory/the-gms-call.png) | ![The phone layout](docs/factory/phone.png) |
+
+What is a real fence and what is only advice, the experiment that showed `--allowedTools` does not stop a
+shell, the limits (the gate does not run the e2e tests; a worktree is not a sandbox), and the commands are in
+[factory/README.md](factory/README.md). The factory's own tests run in CI (no model is called).
+
 ## API requests and results
 Six requests (each logged in, with a token), with the status code and the stage of FastAPI's pipeline that answers (1 route match, 2 JSON parse, 3 input validation, 4 my handler, 5 response).
 
@@ -186,6 +290,8 @@ Six requests (each logged in, with a token), with the status code and the stage 
 
 ## AI use
 I used Claude Code (Opus 5.5 and Sonnet 5.5) for most of the typing: the models, court geometry, routes and tests, the SQLModel and Docker work, the chart, the mutation runner, the kill test, the breaker agent, the frontend, the accounts and login tokens, the demo, and drafts of this README. The babel fix (#18424) I traced with it and then reviewed line by line.
+
+The product also uses a model at run time (Deni's chat, see [the AI service](#the-ai-service)) and I built a [software factory](#the-software-factory) in which one AI builds a change, a separate AI reviews it and a person decides. Both are described above with what was measured and what was not.
 
 What I checked myself: every status code in the table above with `curl`; that tests fail when I break the code on purpose (`commit()` to `flush()`, for example); the Docker volume test by hand; each bug the breaker reported, reproduced before I accepted it. The frontend was merged by pull request after a separate review agent commented on it, and I used it in a real browser before saying it worked.
 

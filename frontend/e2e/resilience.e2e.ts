@@ -6,6 +6,8 @@ test.describe('when the backend is not there', () => {
     // Only the shot list's own request, and the check of the stored login that runs first, are refused on purpose;
     // any other failed request still fails the test.
     guard.allow(/^request failed: GET \S+\/shots\?\S* net::ERR_CONNECTION_REFUSED$/)
+    // The page also asks whether Deni's AI helper is there; with the backend down that fails too, and means "not available".
+    guard.allow(/^request failed: GET \S+\/chat\/status net::ERR_CONNECTION_REFUSED$/)
     guard.allow(/^request failed: GET \S+\/auth\/me net::ERR_CONNECTION_REFUSED$/)
     await api.seed(makeShots(6, { seed: 81 }))
     let down = true
