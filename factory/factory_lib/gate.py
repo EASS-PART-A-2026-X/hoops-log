@@ -52,6 +52,25 @@ def _is_test(path: str) -> bool:
     return any(fnmatch.fnmatch(Path(path).name, pattern) for pattern in TEST_FILE)
 
 
+VITEST_FAILED_TESTS = re.compile(r"^\s*Tests\s+.*\d+ failed", re.M)
+
+
+def _tests_never_ran(command: str, code: int, output: str) -> str:
+    """Why a non-zero exit is NOT 'the new tests fail on the original code', or '' when it is.
+
+    pytest exits 1 when tests fail, 2 when collection or import broke and 5 when it found no tests. vitest
+    exits 1 for all of those, so its summary decides: a `Tests ... N failed` line means tests really failed,
+    while `Test Files 1 failed` with no failed test is a file that could not even load.
+    """
+    if code == 0:
+        return ""  # the tests passed: a different finding, reported by the caller
+    if re.search(r"\bpytest\b", command) and code in (2, 5):
+        return f"pytest could not run the tests on the original code (exit {code}: collection error or no tests found)."
+    if re.search(r"\bvitest\b", command) and not VITEST_FAILED_TESTS.search(output):
+        return "vitest ran no failing test on the original code (a test file that cannot load counts as not run)."
+    return ""
+
+
 def fails_first(
     repo: Path,
     base: str,
@@ -97,16 +116,9 @@ def fails_first(
             outcome.seconds,
             f"The tests could not run on the original code (exit {code}).",
         )
-    # pytest exits 1 when tests fail, 2 when collection or import broke and 5 when it found no tests: the last two
-    # are not "the new tests fail without the change", they are "the tests never ran".
-    if "pytest" in command and code in (2, 5):
-        return CheckResult(
-            check.label,
-            False,
-            outcome.output,
-            outcome.seconds,
-            f"pytest could not run the tests on the original code (exit {code}: collection error or no tests found).",
-        )
+    never_ran = _tests_never_ran(command, code, outcome.output)
+    if never_ran:
+        return CheckResult(check.label, False, outcome.output, outcome.seconds, never_ran)
     failed_there = code != 0
     note = (
         "Tests failed on the original code, as they should: " + ", ".join(changed)

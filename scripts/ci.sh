@@ -36,8 +36,8 @@ if [ "$mode" != "--fast" ]; then
   step "mutation score >= 95%" uv run python ../scripts/mutation_score.py --min 95
 fi
 if [ "$mode" = "--docker" ]; then
-  step "docker persistence + kill test" python3 ../scripts/docker_check.py
-  step "docker compose stack test"      python3 ../scripts/compose_check.py
+  step "docker persistence + kill test" uv run python ../scripts/docker_check.py
+  step "docker compose stack test"      uv run python ../scripts/compose_check.py
 fi
 
 if [ -f ../frontend/package.json ]; then
