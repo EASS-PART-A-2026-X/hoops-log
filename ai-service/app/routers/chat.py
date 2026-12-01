@@ -110,16 +110,29 @@ def _prompt(body: ChatRequest) -> str:
     )
 
 
+def token_required() -> bool:
+    """AI_REQUIRE_TOKEN is 1, true or yes: never run without a token."""
+    return os.environ.get("AI_REQUIRE_TOKEN", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+
+
 def require_token(
     x_service_token: Annotated[str | None, Header()] = None,
 ) -> None:
     """If AI_SERVICE_TOKEN is set, /chat needs the same value in X-Service-Token.
 
     The backend is this service's only caller. On a public host the token stops anyone
-    else from spending the model's quota. Unset = no check (local development).
+    else from spending the model's quota. Unset = no check (local development), unless
+    AI_REQUIRE_TOKEN says a token is a must: then a missing token is refused here too
+    (the service also refuses to start without one, see app/main.py).
     """
     expected = os.environ.get("AI_SERVICE_TOKEN", "")
     if not expected:
+        if token_required():
+            raise HTTPException(503, "The service token is not set up.")
         return
     if x_service_token is None or not hmac.compare_digest(
         x_service_token.encode(), expected.encode()

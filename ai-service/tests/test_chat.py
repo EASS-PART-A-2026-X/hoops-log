@@ -4,6 +4,7 @@ import re
 from datetime import date
 
 import pytest
+from fastapi.testclient import TestClient
 from pydantic_ai import Agent, ModelResponse, ToolCallPart
 from pydantic_ai.exceptions import (
     ModelAPIError,
@@ -14,6 +15,7 @@ from pydantic_ai.exceptions import (
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
+from app.main import app
 from app.spots import SPOTS
 
 SHOT = {
@@ -354,6 +356,57 @@ def test_with_a_token_setting_chat_needs_the_token(client, use_model, monkeypatc
         assert post(client, headers={"X-Service-Token": "nope"}).status_code == 401
         assert post(client, headers={"X-Service-Token": "s3cret"}).status_code == 200
     assert client.get("/health").status_code == 200  # health stays open
+
+
+def test_a_required_token_that_is_missing_stops_the_service_from_starting(
+    monkeypatch,
+):
+    monkeypatch.setenv("AI_REQUIRE_TOKEN", "true")
+    with (
+        pytest.raises(RuntimeError, match="AI_SERVICE_TOKEN is empty"),
+        TestClient(app),
+    ):
+        pass
+
+
+@pytest.mark.parametrize("empty", ["", "   "])
+def test_a_blank_token_counts_as_missing_when_one_is_required(monkeypatch, empty):
+    monkeypatch.setenv("AI_REQUIRE_TOKEN", "1")
+    monkeypatch.setenv("AI_SERVICE_TOKEN", empty)
+    with pytest.raises(RuntimeError), TestClient(app):
+        pass
+
+
+@pytest.mark.parametrize("on", ["1", "true", "TRUE", "yes", " Yes "])
+def test_every_spelling_of_yes_requires_the_token(monkeypatch, on):
+    monkeypatch.setenv("AI_REQUIRE_TOKEN", on)
+    with pytest.raises(RuntimeError), TestClient(app):
+        pass
+
+
+@pytest.mark.parametrize("off", ["", "0", "false", "no"])
+def test_anything_else_does_not_require_it(monkeypatch, off):
+    monkeypatch.setenv("AI_REQUIRE_TOKEN", off)
+    with TestClient(app) as started:  # starts fine without a token
+        assert started.get("/health").status_code == 200
+
+
+def test_a_required_token_that_is_set_works_as_before(use_model, monkeypatch):
+    monkeypatch.setenv("AI_REQUIRE_TOKEN", "true")
+    monkeypatch.setenv("AI_SERVICE_TOKEN", "s3cret")
+    with TestClient(app) as started, use_model(TestModel(custom_output_args=GOOD)):
+        assert post(started).status_code == 401
+        assert post(started, headers={"X-Service-Token": "s3cret"}).status_code == 200
+
+
+def test_if_the_token_goes_missing_after_start_every_chat_is_refused(
+    client, use_model, monkeypatch
+):
+    # the start-up check was passed (or skipped): a request still must not get through
+    monkeypatch.setenv("AI_REQUIRE_TOKEN", "true")
+    with use_model(TestModel(custom_output_args=GOOD)):
+        assert post(client).status_code == 503
+        assert post(client, headers={"X-Service-Token": "anything"}).status_code == 503
 
 
 # --- limits and deadlines ---

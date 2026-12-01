@@ -61,6 +61,8 @@ the backend sends the same value in an `X-Service-Token` header; without it `/ch
 `401` and nobody else can spend the model's quota. Unset (local development) there is no check.
 `/health` is always open. The per-minute limit lives in the backend, which faces the users.
 
+On a public host also set `AI_REQUIRE_TOKEN=true`: the service then refuses to start without a token, and refuses every chat (`503`) if the token ever goes missing, instead of silently running open. (`1`, `true` and `yes` all mean yes, in any capitals; a blank token counts as missing.)
+
 ## API
 
 | Method | Path | What |
@@ -112,6 +114,7 @@ Answer (`200`):
 | Status | When |
 |---|---|
 | 401 | `AI_SERVICE_TOKEN` is set and the `X-Service-Token` header is missing or wrong. |
+| 503 | `AI_REQUIRE_TOKEN` is set but there is no token (also: the AI model is not available). |
 | 422 | The request does not fit the contract (see above). |
 | 429 | The provider says rate limit or quota. Try again in a minute. |
 | 502 | The provider failed, or the model kept returning output that does not fit the contract (it gets 2 repair attempts), or one request used more than 6 model calls or 20,000 tokens. |

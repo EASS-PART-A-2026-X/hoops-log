@@ -12,7 +12,13 @@ models.ALLOW_MODEL_REQUESTS = False
 @pytest.fixture(autouse=True)
 def _clean_environment(monkeypatch: pytest.MonkeyPatch):
     """Neither a developer's own settings nor one test may leak into the next test."""
-    for name in ("AI_MODEL", "GROQ_API_KEY", "OPENROUTER_API_KEY", "AI_SERVICE_TOKEN"):
+    for name in (
+        "AI_MODEL",
+        "GROQ_API_KEY",
+        "OPENROUTER_API_KEY",
+        "AI_SERVICE_TOKEN",
+        "AI_REQUIRE_TOKEN",
+    ):
         monkeypatch.delenv(name, raising=False)
     _cached_agent.cache_clear()
     yield
