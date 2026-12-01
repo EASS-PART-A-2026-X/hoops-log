@@ -46,7 +46,7 @@ interface Config {
   host: string
 }
 
-/** Read on every call (not once at import), so a test can change it. */
+/** Read when an event is sent (not once at import), so a test can change it. Only the first event's settings start the library. */
 function config(): Config | null {
   const key = (import.meta.env.VITE_PUBLIC_POSTHOG_KEY as string | undefined)?.trim()
   if (!key) return null
@@ -66,13 +66,25 @@ function load(settings: Config): Promise<Client | null> {
         capture_pageview: false,
         disable_session_recording: true,
         advanced_disable_flags: true,
+        // Everything PostHog's project settings can switch on from afar is off here too, so none of it can bypass the
+        // five counts above (these extra captures would not go through `sanitize`).
+        capture_exceptions: false,
+        capture_dead_clicks: false,
+        capture_heatmaps: false,
+        enable_heatmaps: false,
+        capture_performance: false,
+        disable_surveys: true,
+        disable_conversations: true,
         person_profiles: 'never',
         respect_dnt: true,
         persistence: 'localStorage',
       })
       return posthog as Client
     })
-    .catch(() => null)
+    .catch(() => {
+      loading = null // a failed load (a network blip, an ad blocker) is tried again with the next event
+      return null
+    })
   return loading
 }
 

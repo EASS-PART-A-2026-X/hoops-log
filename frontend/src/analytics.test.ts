@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const init = vi.fn()
 const capture = vi.fn()
-vi.mock('posthog-js', () => ({ default: { init, capture } }))
+const identify = vi.fn()
+const alias = vi.fn()
+vi.mock('posthog-js', () => ({ default: { init, capture, identify, alias } }))
 
 const KEY = 'phc_test_key'
 
@@ -18,6 +20,8 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 beforeEach(() => {
   init.mockReset()
   capture.mockReset()
+  identify.mockReset()
+  alias.mockReset()
 })
 afterEach(() => vi.unstubAllEnvs())
 
@@ -63,6 +67,13 @@ describe('with a key', () => {
       person_profiles: 'never',
       respect_dnt: true,
       persistence: 'localStorage',
+      capture_exceptions: false,
+      capture_dead_clicks: false,
+      capture_heatmaps: false,
+      enable_heatmaps: false,
+      capture_performance: false,
+      disable_surveys: true,
+      disable_conversations: true,
     })
     expect(capture.mock.calls.map((c) => c[0])).toEqual(['signed_up', 'demo_opened', 'deni_asked'])
   })
@@ -85,11 +96,13 @@ describe('with a key', () => {
   })
 
   it('never identifies anyone', async () => {
-    const posthog = (await import('posthog-js')).default as unknown as Record<string, unknown>
     const { track } = await fresh()
     track('signed_up')
+    track('shot_added', { via: 'form' })
     await flush()
-    expect(posthog.identify).toBeUndefined()
+    expect(capture).toHaveBeenCalledTimes(2) // it did run
+    expect(identify).not.toHaveBeenCalled()
+    expect(alias).not.toHaveBeenCalled()
   })
 
   it('a failing library never breaks the app', async () => {
@@ -99,6 +112,20 @@ describe('with a key', () => {
     const { track } = await fresh()
     expect(() => track('signed_up')).not.toThrow()
     await flush()
+  })
+
+  it('a library that fails to load is tried again with the next event', async () => {
+    const { track } = await fresh()
+    init.mockImplementationOnce(() => {
+      throw new Error('network blip while starting')
+    })
+    track('signed_up')
+    await flush()
+    expect(capture).not.toHaveBeenCalled()
+    track('demo_opened')
+    await flush()
+    expect(init).toHaveBeenCalledTimes(2)
+    expect(capture).toHaveBeenCalledWith('demo_opened', {})
   })
 
   it('a library that cannot start is silently skipped', async () => {
