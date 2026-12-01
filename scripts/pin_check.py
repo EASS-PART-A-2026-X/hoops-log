@@ -21,22 +21,26 @@ DOCKERFILES = ["backend/Dockerfile", "ai-service/Dockerfile", "frontend/Dockerfi
 PIN = re.compile(r"(?:FROM|--from=)\s*(\S+?:\S+?)@(sha256:[0-9a-f]{64})")
 
 
+class RegistryUnreachable(Exception):
+    """The registry or docker could not be asked: not the same as a missing digest."""
+
+
 def digest_of(reference: str) -> str | None:
-    result = subprocess.run(
-        [
-            "docker",
-            "buildx",
-            "imagetools",
-            "inspect",
-            reference,
-            "--format",
-            "{{.Manifest.Digest}}",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return result.stdout.strip() if result.returncode == 0 else None
+    """The digest the registry has for this reference, None when it says it has none."""
+    command = ["docker", "buildx", "imagetools", "inspect", reference]
+    command += ["--format", "{{.Manifest.Digest}}"]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+    except OSError as error:  # no docker command
+        raise RegistryUnreachable(str(error)) from error
+    if result.returncode == 0:
+        return result.stdout.strip()
+    # "not found" is an answer; anything else (network, login, a stopped daemon) is not
+    if re.search(
+        r"not found|manifest unknown|no such manifest", result.stderr, re.IGNORECASE
+    ):
+        return None
+    raise RegistryUnreachable(result.stderr.strip()[-200:] or "docker failed")
 
 
 def pins() -> dict[tuple[str, str], list[str]]:
@@ -49,23 +53,30 @@ def pins() -> dict[tuple[str, str], list[str]]:
 
 
 def main() -> int:
-    broken = False
-    for (tag, digest), files in pins().items():
+    found = pins()
+    if not found:
+        print("NO PINS found in the Dockerfiles: has the format changed?")
+        return 1
+    failed = False
+    for (tag, digest), files in found.items():
         where = ", ".join(files)
-        if digest_of(f"{tag}@{digest}") is None:
-            print(
-                f"BROKEN  {tag}@{digest[:19]}...  the digest was not found  ({where})"
-            )
-            broken = True
+        try:
+            exists = digest_of(f"{tag}@{digest}") is not None
+            now = digest_of(tag) if exists else None
+        except RegistryUnreachable as error:
+            print(f"UNKNOWN {tag}  the registry could not be asked: {error}  ({where})")
+            failed = True  # a check that could not run is not a pass
             continue
-        now = digest_of(tag)
-        if now is None:
-            print(f"UNKNOWN {tag}  the registry could not be asked  ({where})")
+        if not exists:
+            print(f"BROKEN  {tag}@{digest[:19]}...  digest not found  ({where})")
+            failed = True
+        elif now is None:
+            print(f"UNKNOWN {tag}  the tag was not found  ({where})")
         elif now == digest:
             print(f"CURRENT {tag}  ({where})")
         else:
             print(f"STALE   {tag}  the tag is now {now[:19]}...  ({where})")
-    return 1 if broken else 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
