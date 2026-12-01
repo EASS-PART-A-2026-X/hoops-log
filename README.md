@@ -98,7 +98,7 @@ Screenshots use generated demo shots, not real games.
 |---|---|
 | ![The login screen: log in with a username or email, or sign up](docs/images/login.jpg)<br>**Log in or sign up**: after PRESS START, with an eye to show the password. | ![A new account's empty court, with ADD YOUR FIRST SHOT and TRY THE DEMO](docs/images/welcome.jpg)<br>**A new account** starts empty: add a shot, or try the demo. Its shots are only its own. |
 | ![vs NBA: the player's numbers against Kevin Durant, with areas led and a verdict](docs/images/vs-nba.jpg)<br>**vs NBA**: you against the league average or a chosen player. | ![Players: a ranking of NBA players closest to your style, with your own shot card first](docs/images/players.jpg)<br>**Players**: who shoots most like you, and your own shot card. |
-| ![The shots drawer beside the 3D beams view of the court](docs/images/drawer.jpg)<br>**Shots**: the list and add form in a drawer, next to the 3D beams view. | ![Deni, the fan-made coach, answering questions about your shots](docs/images/deni.jpg)<br>**Deni**: a scripted coach who answers from your own shots (no AI yet). |
+| ![The shots drawer beside the 3D beams view of the court](docs/images/drawer.jpg)<br>**Shots**: the shot list in a drawer, next to the 3D beams view, with a button to tell Deni about a shot. | ![Deni, the fan-made coach: a message about two shots, and the shots he understood as cards with Save](docs/images/deni.jpg)<br>**Deni**: tell him about your shots in your own words and he proposes them as cards; nothing is saved until you press Save. You can also ask about your numbers. |
 
 ## What it is
 **Purpose:** shots recorded in notes apps and chat messages cannot be mapped or compared, so players never see where they are actually efficient.
