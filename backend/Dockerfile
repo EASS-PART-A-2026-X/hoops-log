@@ -1,7 +1,10 @@
 # syntax=docker/dockerfile:1
-# Base images are pinned by digest (the tag says what it is, the digest says exactly which build):
-# a new upstream build cannot change what is deployed. To update: `docker pull <tag>`, copy the new
-# digest from `docker inspect --format '{{index .RepoDigests 0}}' <tag>`, rebuild and run scripts/compose_check.py.
+# Base images are pinned by digest (the tag says what it is, the digest says exactly which build): a
+# new upstream build of these images cannot change what is deployed. To update one: get the new digest
+# with `docker buildx imagetools inspect <tag> --format '{{.Manifest.Digest}}'` (the multi-platform
+# index digest), change it EVERYWHERE the image is pinned (python and uv appear in both backend/ and
+# ai-service/; uv only as `COPY --from`), rebuild and run scripts/compose_check.py. Whether a pin is
+# still the tag's build, and whether its digest exists: `python3 scripts/pin_check.py`.
 FROM python:3.14-slim@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
 COPY --from=ghcr.io/astral-sh/uv:0.13.1@sha256:4a1f3666816dafadd20ceb71eac9a7d56d7ef30279f7d64048519ab901ada336 /uv /uvx /bin/
 ENV UV_COMPILE_BYTECODE=1 \

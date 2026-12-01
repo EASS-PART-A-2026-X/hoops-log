@@ -1,7 +1,10 @@
 # syntax=docker/dockerfile:1
-# Base images are pinned by digest (the tag says what it is, the digest says exactly which build):
-# a new upstream build cannot change what is deployed. To update: `docker pull <tag>`, copy the new
-# digest from `docker inspect --format '{{index .RepoDigests 0}}' <tag>`, rebuild and run scripts/compose_check.py.
+# Base images are pinned by digest (the tag says what it is, the digest says exactly which build): a
+# new upstream build of these images cannot change what is deployed. To update one: get the new digest
+# with `docker buildx imagetools inspect <tag> --format '{{.Manifest.Digest}}'` (the multi-platform
+# index digest), change it EVERYWHERE the image is pinned (python and uv appear in both backend/ and
+# ai-service/; uv only as `COPY --from`), rebuild and run scripts/compose_check.py. Whether a pin is
+# still the tag's build, and whether its digest exists: `python3 scripts/pin_check.py`.
 # Stage 1: build the static site. VITE_BACKEND_URL is baked in at build time and is the
 # address the USER'S BROWSER uses to reach the backend (not a name inside the Compose network).
 FROM node:24-alpine@sha256:da569d43a16b0fb87cfd57abdbf55e8bf7175a19683ebca4328bbddb68061a4c AS build
