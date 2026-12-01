@@ -68,6 +68,7 @@ The named volume holds the database, so shots survive `docker rm -f backend` and
 | `LOGIN_ATTEMPTS` | `30` | Login tries per address in 5 minutes. |
 | `LOGIN_FAILURES` | `8` | Failed logins per address and account in 5 minutes. |
 | `REGISTER_ATTEMPTS` | `10` | Sign-ups per address per hour. |
+| `CLIENT_IP_HEADER` | *(empty)* | Which request header holds the visitor's address, for the rate limits above. Empty: the connection's address, which behind a host's proxy is the proxy's (every visitor looks the same). Name a header the proxy **overwrites** (on Render, which sits behind Cloudflare: `cf-connecting-ip`). Never `X-Forwarded-For`: a caller can put their own value first. A missing or invalid value falls back to the connection's address. |
 | `AI_SERVICE_URL` | `http://localhost:8001` | Where the AI service listens (`ai-service/`). Only `/chat` and `/chat/status` use it. |
 | `AI_RATE_LIMIT` | `10` | How many `POST /chat` requests are allowed per minute, all callers together (one shared budget on purpose: it protects the model's small free quota, and a limit per visitor would not cap the total; the cost is that one heavy user can use up the minute for everybody). Only requests that pass validation count. Read on every request, so it changes without a restart. Not a whole number of at least 1: the default. |
 | `AI_SERVICE_TOKEN` | *(empty)* | If the AI service asks for a token (its own `AI_SERVICE_TOKEN`), the same value is sent in the `X-Service-Token` header. |
@@ -187,7 +188,7 @@ Every shot belongs to an account. You sign up with an email, a username and a pa
 - The email is not verified and there is no password reset (both need an email service).
 - Sign-up says when an email or username is already used, so someone can find out whether an address has an account (login never says which part was wrong). Sign-up is rate-limited to slow that down.
 - A token in `localStorage` can be read by a script injected into the page. React escapes everything it draws, and the browser tests try HTML in names.
-- The rate limits live in memory, per process: with several workers each counts on its own. Behind a reverse proxy, start the server with `--proxy-headers` and `--forwarded-allow-ips` set to the proxy's address, or every visitor shares one limit.
+- The rate limits live in memory, per process: with several workers each counts on its own. Behind a reverse proxy every visitor shares one limit unless `CLIENT_IP_HEADER` names a header the proxy writes and a caller cannot forge (see the settings table).
 - Logging out while the server cannot be reached forgets the token on this device only; it stays valid on the server for up to 7 days. Logging out again once the server is back ends it at once.
 - Shots saved before accounts existed stay in the database file and belong to nobody: no account sees them and nothing deletes them.
 

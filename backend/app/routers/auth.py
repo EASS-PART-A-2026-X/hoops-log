@@ -1,3 +1,6 @@
+import ipaddress
+import os
+
 from fastapi import APIRouter, HTTPException, Request, status
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
@@ -37,8 +40,22 @@ def too_many(wait: int) -> HTTPException:
 
 
 def client_ip(request: Request) -> str:
-    # Behind a proxy the server is started with --proxy-headers, which puts the real
-    # address here. Reading X-Forwarded-For by hand would let anyone fake it.
+    """Who is calling, for the rate limits.
+
+    By default the address of the connection. Behind a host's proxy that is the proxy's
+    address (every visitor looks the same), so a host that writes the visitor's address
+    into a header a caller cannot forge can be named with CLIENT_IP_HEADER (Render sits
+    behind Cloudflare: `cf-connecting-ip`). Only name a header that the proxy
+    overwrites: X-Forwarded-For is NOT such a header (a caller can put their own value
+    first). A missing or invalid value falls back to the connection's address.
+    """
+    header = os.getenv("CLIENT_IP_HEADER", "").strip()
+    if header:
+        value = request.headers.get(header, "").strip()
+        try:
+            return str(ipaddress.ip_address(value))
+        except ValueError:
+            pass
     return request.client.host if request.client else "unknown"
 
 
