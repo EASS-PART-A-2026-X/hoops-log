@@ -1,5 +1,4 @@
 import logging
-import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -22,7 +21,7 @@ _log.setLevel(logging.INFO)
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
     # On a public host, a missing token would leave the model's quota open to anyone who
     # finds the address: with AI_REQUIRE_TOKEN set, refuse to start without one.
-    if chat.token_required() and not os.environ.get("AI_SERVICE_TOKEN", "").strip():
+    if chat.token_required() and not chat.service_token():
         raise RuntimeError(
             "AI_REQUIRE_TOKEN is set but AI_SERVICE_TOKEN is empty: "
             "set the token (the same value the backend sends) or unset AI_REQUIRE_TOKEN"
