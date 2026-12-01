@@ -34,7 +34,14 @@ def make_engine(url: str) -> Engine:
         return create_engine(url, connect_args={"check_same_thread": False})
     # A server database that sleeps when idle (Neon stops after 5 minutes) drops the
     # connections the pool kept: test each one before use, and replace old ones.
-    return create_engine(url, pool_pre_ping=True, pool_recycle=300)
+    # connect_timeout: a sleeping compute needs a moment to wake; a dead one should fail
+    # in seconds, not hang a request until the browser gives up.
+    return create_engine(
+        url,
+        pool_pre_ping=True,
+        pool_recycle=300,
+        connect_args={"connect_timeout": 15},
+    )
 
 
 engine = make_engine(DATABASE_URL)
@@ -56,11 +63,20 @@ def add_owner_column(engine: Engine) -> None:
     """
     if "owner_id" in {col["name"] for col in inspect(engine).get_columns("shot")}:
         return
+    # Postgres can say "if not exists", so two servers starting at once on a hosted
+    # database do not fail each other; SQLite has no such form for a column and, being a
+    # file used by one process, does not need it.
+    guard = "IF NOT EXISTS " if engine.url.get_backend_name() != "sqlite" else ""
     with engine.begin() as connection:
         connection.execute(
-            text("ALTER TABLE shot ADD COLUMN owner_id INTEGER REFERENCES account(id)")
+            text(
+                f"ALTER TABLE shot ADD COLUMN {guard}owner_id INTEGER "
+                "REFERENCES account(id)"
+            )
         )
-        connection.execute(text("CREATE INDEX ix_shot_owner_id ON shot (owner_id)"))
+        connection.execute(
+            text(f"CREATE INDEX {guard}ix_shot_owner_id ON shot (owner_id)")
+        )
 
 
 def get_session() -> Iterator[Session]:

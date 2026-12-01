@@ -67,6 +67,17 @@ def engine() -> Iterator[Engine]:
     server_url = os.getenv("TEST_DATABASE_URL")
     if server_url:
         engine = make_engine(server_url)
+        # Every test drops ALL tables of that database before and after it runs: refuse
+        # anything that is not a throwaway test database on this machine.
+        target = engine.url
+        if target.host not in ("localhost", "127.0.0.1") or "test" not in (
+            target.database or ""
+        ):
+            engine.dispose()
+            raise RuntimeError(
+                "TEST_DATABASE_URL must point at a database on this machine whose "
+                "name contains 'test': the tests delete everything in it"
+            )
         SQLModel.metadata.drop_all(engine)
     else:
         engine = create_engine(

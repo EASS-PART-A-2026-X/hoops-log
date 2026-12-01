@@ -21,6 +21,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -31,8 +32,9 @@ import psycopg
 ROOT = Path(__file__).resolve().parent.parent
 BACKEND = ROOT / "backend"
 NAME, PG_PORT, API_PORT = "hoops-log-pg-check", 15433, 18200
-URL = f"postgresql://postgres:pgcheck@127.0.0.1:{PG_PORT}/hoops"
+URL = f"postgresql://postgres:pgcheck@127.0.0.1:{PG_PORT}/hoops_test"
 API = f"http://127.0.0.1:{API_PORT}"
+LOG = Path(tempfile.gettempdir()) / "hoops-log-pg-check-server.log"
 results: list[tuple[str, bool, str]] = []
 
 
@@ -69,14 +71,23 @@ def call(method: str, path: str, body: dict | None = None, token: str = ""):
         return 0, None
 
 
+def log_tail(lines: int = 15) -> str:
+    """The end of what the server printed, so a failure can be understood."""
+    try:
+        return "\n".join(LOG.read_text().splitlines()[-lines:])
+    except OSError:
+        return "(no server log)"
+
+
 def start_server() -> subprocess.Popen:
     env = {**os.environ, "DATABASE_URL": URL}
+    log = LOG.open("a")
     server = subprocess.Popen(
         ["uv", "run", "fastapi", "run", "--host", "127.0.0.1", "--port", str(API_PORT)],
         cwd=BACKEND,
         env=env,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
+        stdout=log,
+        stderr=subprocess.STDOUT,
         start_new_session=True,
     )
     for _ in range(60):
@@ -84,20 +95,33 @@ def start_server() -> subprocess.Popen:
             return server
         time.sleep(0.5)
     stop_server(server)
-    raise SystemExit("the server did not start on Postgres")
+    raise RuntimeError("the server did not start on Postgres:\n" + log_tail())
 
 
 def stop_server(server: subprocess.Popen) -> None:
     with contextlib.suppress(ProcessLookupError):
         os.killpg(server.pid, 15)
-    server.wait(timeout=20)
+    try:
+        server.wait(timeout=20)
+    except subprocess.TimeoutExpired:  # it ignored the polite stop: end it
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(server.pid, 9)
+        server.wait(timeout=20)
 
 
 def main() -> int:
-    docker("rm", "-f", NAME, check=False)
+    LOG.unlink(missing_ok=True)
+    try:
+        docker("rm", "-f", NAME, check=False)
+    except FileNotFoundError:
+        results.append(
+            ("docker is installed", False, "the docker command was not found")
+        )
+        return report()
     started = docker(
         "run", "-d", "--name", NAME, "-e", "POSTGRES_PASSWORD=pgcheck",
-        "-e", "POSTGRES_DB=hoops", "-p", f"127.0.0.1:{PG_PORT}:5432", "postgres:16",
+        "-e", "POSTGRES_DB=hoops_test",
+        "-p", f"127.0.0.1:{PG_PORT}:5432", "postgres:16",
         check=False,
     )  # fmt: skip
     ok = started.returncode == 0 and wait_for_postgres()
@@ -178,6 +202,8 @@ def main() -> int:
             )
         finally:
             stop_server(server)
+    except RuntimeError as error:  # the server would not start: say why
+        results.append(("the real server runs on Postgres", False, str(error)))
     finally:
         docker("rm", "-f", NAME, check=False)
     return report()
@@ -186,7 +212,10 @@ def main() -> int:
 def report() -> int:
     for name, ok, detail in results:
         print(f"{'PASS' if ok else 'FAIL'}  {name}  {detail}".rstrip())
-    return 0 if all(ok for _, ok, _ in results) else 1
+    failed = not all(ok for _, ok, _ in results)
+    if failed and LOG.exists():
+        print("--- the server's last output\n" + log_tail())
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

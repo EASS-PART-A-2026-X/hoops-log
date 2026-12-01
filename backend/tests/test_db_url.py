@@ -47,8 +47,35 @@ def test_a_server_database_checks_connections_before_use():
     assert isinstance(engine.pool, QueuePool)
     assert engine.pool._pre_ping is True
     assert engine.pool._recycle == 300
-    # the SQLite-only setting must not be sent to a Postgres driver
-    assert "check_same_thread" not in str(
-        engine.dialect.create_connect_args(engine.url)
-    )
     engine.dispose()
+
+
+def opened_with(engine, monkeypatch):
+    """The keyword settings the database driver is asked to connect with."""
+    seen: dict = {}
+
+    def fake_connect(*args, **kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("stop: nothing is really opened")
+
+    monkeypatch.setattr(engine.dialect.dbapi, "connect", fake_connect)
+    with pytest.raises(Exception, match="nothing is really opened"):
+        engine.connect()
+    engine.dispose()
+    return seen
+
+
+def test_a_server_database_gets_a_connect_timeout_and_no_sqlite_setting(monkeypatch):
+    engine = make_engine("postgresql://u:p@host/db?sslmode=require")
+    options = opened_with(engine, monkeypatch)
+    assert options["connect_timeout"] == 15
+    assert "check_same_thread" not in options  # a SQLite-only setting
+    assert options["sslmode"] == "require"  # the host's own settings are kept
+    assert engine.url.query == {"sslmode": "require"}
+
+
+def test_sqlite_gets_the_thread_setting_and_no_timeout(tmp_path, monkeypatch):
+    engine = make_engine(f"sqlite:///{tmp_path}/x.db")
+    options = opened_with(engine, monkeypatch)
+    assert options["check_same_thread"] is False
+    assert "connect_timeout" not in options

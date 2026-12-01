@@ -63,7 +63,7 @@ The named volume holds the database, so shots survive `docker rm -f backend` and
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DATABASE_URL` | `sqlite:///./data/app.db` | The database. SQLite by default (a file). For a hosted database give a Postgres address such as the one Neon shows (`postgresql://user:password@host/db?sslmode=require`): the app uses it as it is, tables are made on first start, and a database made before accounts is upgraded. Keep the password out of Git: set it as an environment variable of the service. |
+| `DATABASE_URL` | `sqlite:///./data/app.db` | The database. SQLite by default (a file). For a hosted database give a Postgres address such as the one Neon shows (`postgresql://user:password@host/db?sslmode=require`): the app only rewrites its start to name its driver (psycopg 3), keeps the rest, makes the tables on first start and upgrades a database made before accounts. With Neon use the **direct** connection string, not the "pooled" one (the app keeps a small pool of its own, and the pooled string has not been tried). Keep the password out of Git: set it as an environment variable of the service. |
 | `FRONTEND_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | The page addresses (comma separated) allowed to call the API from a browser. Set it to the real address when deployed. |
 | `LOGIN_ATTEMPTS` | `30` | Login tries per address in 5 minutes. |
 | `LOGIN_FAILURES` | `8` | Failed logins per address and account in 5 minutes. |
