@@ -374,3 +374,23 @@ def test_pytest_that_never_ran_the_tests_is_not_a_test_that_failed(repo, tmp_pat
     base, cand = candidate_with_test(repo, body, change_code=False)
     result = gate.fails_first(repo, base, cand, fails_first_check(), tmp_path, 120)
     assert not result.ok and "could not run the tests" in result.note, why
+
+
+VITEST_REAL_FAILURE = " Test Files  1 failed (1)\n      Tests  1 failed | 2 passed (3)\n"
+VITEST_CANNOT_LOAD = " Test Files  1 failed (1)\n      Tests  no tests\n"
+
+
+@pytest.mark.parametrize(
+    ("command", "code", "output", "never_ran"),
+    [
+        ("npx vitest run a.test.ts", 1, VITEST_REAL_FAILURE, False),  # a test really failed
+        ("npx vitest run a.test.ts", 1, VITEST_CANNOT_LOAD, True),  # the file would not even load
+        ("npx vitest run a.test.ts", 0, VITEST_CANNOT_LOAD, False),  # passing is another finding
+        ("python -m pytest -q a.py", 1, "", False),
+        ("python -m pytest -q a.py", 2, "", True),
+        ("python -m pytest -q a.py", 5, "", True),
+        ("./mypytestrunner a", 2, "", False),  # not the word pytest
+    ],
+)
+def test_which_non_zero_exits_mean_the_tests_never_ran(command, code, output, never_ran):
+    assert bool(gate._tests_never_ran(command, code, output)) is never_ran
