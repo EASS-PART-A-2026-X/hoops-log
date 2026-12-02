@@ -1,3 +1,7 @@
+import ipaddress
+import logging
+import os
+
 from fastapi import APIRouter, HTTPException, Request, status
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
@@ -27,6 +31,8 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 BAD_LOGIN = "Wrong username, email or password"
 
+log = logging.getLogger(__name__)
+
 
 def too_many(wait: int) -> HTTPException:
     return HTTPException(
@@ -36,10 +42,63 @@ def too_many(wait: int) -> HTTPException:
     )
 
 
+def normalise_ip(value: str) -> str | None:
+    """One visitor, one key, however the address is written; None when it is no address.
+
+    IPv4-mapped IPv6 (`::ffff:1.2.3.4`) is the IPv4 address. A plain IPv6 address stands
+    for its whole /64, because that is what one household or phone is given: counting
+    every /128 would let one visitor mint a new budget per request. A scope id
+    (`fe80::1%eth0`) is not part of an address a client could have and is refused.
+    """
+    try:
+        ip = ipaddress.ip_address(value.strip())
+    except ValueError:
+        return None
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.scope_id:
+            return None
+        if ip.ipv4_mapped:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
+
+
+_warned: set[str] = set()
+
+
+def _warn_once(reason: str) -> None:
+    """A wrong CLIENT_IP_HEADER setting would quietly give every visitor one budget."""
+    if reason not in _warned:
+        _warned.add(reason)
+        log.warning(
+            "CLIENT_IP_HEADER is set but %s: using the connection's address", reason
+        )
+
+
 def client_ip(request: Request) -> str:
-    # Behind a proxy the server is started with --proxy-headers, which puts the real
-    # address here. Reading X-Forwarded-For by hand would let anyone fake it.
-    return request.client.host if request.client else "unknown"
+    """Who is calling, for the rate limits.
+
+    By default the address of the connection. Behind a host's proxy that is the proxy's
+    address (every visitor looks the same), so a host that writes the visitor's address
+    into a header a caller cannot forge can be named with CLIENT_IP_HEADER (Render sits
+    behind Cloudflare: `cf-connecting-ip`). Only name a header that the proxy
+    overwrites, and only when the app cannot be reached except through that proxy:
+    X-Forwarded-For is NOT such a header (a caller can put their own value first), and
+    a caller who reaches the app directly would choose their own key. A missing or
+    invalid value falls back to the connection's address (and is logged once).
+    """
+    header = os.getenv("CLIENT_IP_HEADER", "").strip()
+    if header:
+        raw = request.headers.get(header)
+        if raw is None:
+            _warn_once(f"the request has no '{header}' header")
+        else:
+            found = normalise_ip(raw)
+            if found is not None:
+                return found
+            _warn_once(f"'{header}' does not hold an IP address")
+    connection = request.client.host if request.client else None
+    return (normalise_ip(connection) if connection else None) or connection or "unknown"
 
 
 def token_response(session: Session, user: User) -> TokenResponse:
