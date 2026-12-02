@@ -162,14 +162,18 @@ def login(body: LoginBody, session: SessionDep, request: Request) -> TokenRespon
     ip = client_ip(request)
     wait = login_attempts.hit(ip)
     name = body.login.strip().casefold()
-    failures_key = f"{ip}|{name}"
-    wait = wait or login_failures.retry_after(failures_key)
-    if wait is not None:
-        raise too_many(wait)
     query = select(User).where(
         User.email == name if "@" in name else User.username_key == username_key(name)
     )
     user = session.exec(query).first()
+    # The failure budget belongs to the ACCOUNT, not to the way it was typed: "Yuly",
+    # "YULY", a full-width spelling and the account's email all reach the same user, so
+    # they must spend the same budget. A name that is no account's has its own budget.
+    who = f"account:{user.id}" if user else f"unknown:{username_key(name)}"
+    failures_key = f"{ip}|{who}"
+    wait = wait or login_failures.retry_after(failures_key)
+    if wait is not None:
+        raise too_many(wait)
     # An unknown account still pays for one hash, so the answer takes as long.
     stored = user.password_hash if user else DUMMY_HASH
     if not verify_password(body.password, stored) or user is None:
