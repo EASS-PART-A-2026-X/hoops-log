@@ -107,6 +107,11 @@ def control_flow(report: EvaluationReport, fake: bool = False) -> dict:
     }
 
 
+# Where git is asked from: the evals folder. Its parent, the whole ai-service folder, is
+# what a result depends on (the prompt and the model setup live in ../app).
+HERE = Path(__file__).parent
+
+
 def _git(*args: str) -> str | None:
     try:
         out = subprocess.run(
@@ -115,7 +120,7 @@ def _git(*args: str) -> str | None:
             text=True,
             timeout=5,
             check=False,
-            cwd=Path(__file__).parent,
+            cwd=HERE,
         )
     except OSError, subprocess.SubprocessError:
         return None
@@ -128,9 +133,21 @@ def _git_commit() -> str:
     commit = _git("rev-parse", "--short", "HEAD")
     if commit is None:
         return "unknown"
-    # The results folder is what a run writes, so its files do not make the code dirty.
-    dirty = _git("status", "--porcelain", "--", ".", ":(exclude)results")
-    return f"{commit}+uncommitted" if dirty else commit
+    # Anything that changes what a run does counts: the prompt and model setup (../app),
+    # the cases and checks (here), the dependencies. Only the results folder is exempt:
+    # it is what a run writes, so its files do not make the code dirty. (Git-ignored
+    # files, such as a .env, and the environment are NOT seen by this check.)
+    dirty = _git(
+        "status",
+        "--porcelain",
+        "--untracked-files=all",  # whatever a user's git config says
+        "--",
+        "..",
+        ":(exclude)results",
+    )
+    # None means git could not answer (a timeout, a lock file, an error): the state is
+    # unknown, so the stamp must not look clean.
+    return f"{commit}+uncommitted" if dirty is None or dirty else commit
 
 
 def _digest(text: str) -> str:
