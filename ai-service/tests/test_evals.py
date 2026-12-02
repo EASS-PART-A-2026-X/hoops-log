@@ -533,6 +533,33 @@ def test_what_a_run_writes_and_other_folders_do_not_count(tmp_path, monkeypatch)
     assert not run_evals._git_commit().endswith("+uncommitted")
 
 
+def test_the_dirty_check_covers_the_whole_ai_service_folder_but_not_the_results(
+    monkeypatch,
+):
+    seen = []
+
+    def fake_git(*args):
+        seen.append(args)
+        return "abc1234" if args[0] == "rev-parse" else ""
+
+    monkeypatch.setattr(run_evals, "_git", fake_git)
+    assert run_evals._git_commit() == "abc1234"
+    status = next(args for args in seen if args[0] == "status")
+    assert ":(exclude)results" in status
+    assert ".." in status  # the whole ai-service folder, not only evals/
+    assert "--untracked-files=all" in status
+
+
+def test_a_git_that_cannot_say_whether_the_tree_is_clean_does_not_look_clean(
+    monkeypatch,
+):
+    # `git status` failing (a timeout, a lock file) answers None, which is not "clean"
+    monkeypatch.setattr(
+        run_evals, "_git", lambda *args: "abc1234" if args[0] == "rev-parse" else None
+    )
+    assert run_evals._git_commit() == "abc1234+uncommitted"
+
+
 def test_a_real_model_is_labelled_real(monkeypatch):
     meta = run_evals.metadata("groq:openai/gpt-oss-120b", CASES)
     assert meta["condition"] == run_evals.REAL_LABEL

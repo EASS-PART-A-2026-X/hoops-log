@@ -145,7 +145,9 @@ def _git_commit() -> str:
         "..",
         ":(exclude)results",
     )
-    return f"{commit}+uncommitted" if dirty else commit
+    # None means git could not answer (a timeout, a lock file, an error): the state is
+    # unknown, so the stamp must not look clean.
+    return f"{commit}+uncommitted" if dirty is None or dirty else commit
 
 
 def _digest(text: str) -> str:
