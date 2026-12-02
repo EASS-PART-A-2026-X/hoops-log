@@ -1,4 +1,6 @@
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
@@ -14,7 +16,21 @@ if not _log.handlers:
     _log.addHandler(_handler)
 _log.setLevel(logging.INFO)
 
+
+@asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    # On a public host, a missing token would leave the model's quota open to anyone who
+    # finds the address: with AI_REQUIRE_TOKEN set, refuse to start without one.
+    if chat.token_required() and not chat.service_token():
+        raise RuntimeError(
+            "AI_REQUIRE_TOKEN is set but AI_SERVICE_TOKEN is empty: "
+            "set the token (the same value the backend sends) or unset AI_REQUIRE_TOKEN"
+        )
+    yield
+
+
 app = FastAPI(
+    lifespan=lifespan,
     title="Hoops Log AI service",
     version="0.1.0",
     description=(

@@ -4,6 +4,7 @@ import re
 from datetime import date
 
 import pytest
+from fastapi.testclient import TestClient
 from pydantic_ai import Agent, ModelResponse, ToolCallPart
 from pydantic_ai.exceptions import (
     ModelAPIError,
@@ -14,6 +15,7 @@ from pydantic_ai.exceptions import (
 from pydantic_ai.models.function import AgentInfo, FunctionModel
 from pydantic_ai.models.test import TestModel
 
+from app.main import app
 from app.spots import SPOTS
 
 SHOT = {
@@ -356,6 +358,83 @@ def test_with_a_token_setting_chat_needs_the_token(client, use_model, monkeypatc
     assert client.get("/health").status_code == 200  # health stays open
 
 
+def test_a_required_token_that_is_missing_stops_the_service_from_starting(
+    monkeypatch,
+):
+    monkeypatch.setenv("AI_REQUIRE_TOKEN", "true")
+    with (
+        pytest.raises(RuntimeError, match="AI_SERVICE_TOKEN is empty"),
+        TestClient(app),
+    ):
+        pass
+
+
+@pytest.mark.parametrize("empty", ["", "   "])
+def test_a_blank_token_counts_as_missing_when_one_is_required(monkeypatch, empty):
+    monkeypatch.setenv("AI_REQUIRE_TOKEN", "1")
+    monkeypatch.setenv("AI_SERVICE_TOKEN", empty)
+    with (
+        pytest.raises(RuntimeError, match="AI_SERVICE_TOKEN is empty"),
+        TestClient(app),
+    ):
+        pass
+
+
+@pytest.mark.parametrize(
+    "on",
+    ["1", "true", "TRUE", "yes", " Yes ", "on", "y", "enabled", "ture", "required"],
+)
+def test_anything_that_is_not_a_clear_no_requires_the_token(monkeypatch, on):
+    # fails closed: a typo such as "ture" must not switch the protection off
+    monkeypatch.setenv("AI_REQUIRE_TOKEN", on)
+    with (
+        pytest.raises(RuntimeError, match="AI_SERVICE_TOKEN is empty"),
+        TestClient(app),
+    ):
+        pass
+
+
+@pytest.mark.parametrize("off", ["", "  ", "0", "false", "False", "no", "NO", "off"])
+def test_only_a_clear_no_or_nothing_does_not_require_it(monkeypatch, off):
+    monkeypatch.setenv("AI_REQUIRE_TOKEN", off)
+    with TestClient(app) as started:  # starts fine without a token
+        assert started.get("/health").status_code == 200
+
+
+def test_a_required_token_that_is_set_works_as_before(use_model, monkeypatch):
+    monkeypatch.setenv("AI_REQUIRE_TOKEN", "true")
+    monkeypatch.setenv("AI_SERVICE_TOKEN", "s3cret")
+    with TestClient(app) as started, use_model(TestModel(custom_output_args=GOOD)):
+        assert post(started).status_code == 401
+        assert post(started, headers={"X-Service-Token": "s3cret"}).status_code == 200
+
+
+def test_if_the_token_goes_missing_after_start_every_chat_is_refused(
+    client, use_model, monkeypatch
+):
+    # the start-up check was passed (or skipped, as `--lifespan off` or a bare
+    # TestClient does): a request still must not get through, and the answer is the same
+    # 401 as for a wrong token, so a stranger learns nothing about the set-up
+    monkeypatch.setenv("AI_REQUIRE_TOKEN", "true")
+    with use_model(TestModel(custom_output_args=GOOD)):
+        missing = post(client)
+        wrong = post(client, headers={"X-Service-Token": "anything"})
+    assert missing.status_code == wrong.status_code == 401
+    assert missing.json() == wrong.json()
+
+
+def test_a_token_with_stray_spaces_means_the_same_at_start_and_per_request(
+    use_model, monkeypatch
+):
+    monkeypatch.setenv("AI_REQUIRE_TOKEN", "true")
+    monkeypatch.setenv("AI_SERVICE_TOKEN", "  s3cret  ")
+    with TestClient(app) as started, use_model(TestModel(custom_output_args=GOOD)):
+        assert post(started, headers={"X-Service-Token": "s3cret"}).status_code == 200
+        assert (
+            post(started, headers={"X-Service-Token": "  s3cret  "}).status_code == 401
+        )
+
+
 # --- limits and deadlines ---
 
 
@@ -571,3 +650,20 @@ def test_what_a_request_cost_is_logged(client, use_model, caplog):
     )
     # Only numbers: nothing the player wrote or Deni answered is logged.
     assert "right corner" not in line
+
+
+def test_a_missing_required_token_is_logged_once_for_the_operator(
+    client, use_model, monkeypatch, caplog
+):
+    from app.routers import chat as chat_routes
+
+    chat_routes._complained = False
+    monkeypatch.setenv("AI_REQUIRE_TOKEN", "true")
+    with use_model(TestModel(custom_output_args=GOOD)), caplog.at_level("ERROR"):
+        for _ in range(3):
+            assert post(client).status_code == 401
+    logged = [
+        r.getMessage() for r in caplog.records if "AI_REQUIRE_TOKEN" in r.getMessage()
+    ]
+    assert len(logged) == 1
+    assert "AI_SERVICE_TOKEN is empty" in logged[0]

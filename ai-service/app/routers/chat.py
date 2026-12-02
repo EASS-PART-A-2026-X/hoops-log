@@ -110,16 +110,48 @@ def _prompt(body: ChatRequest) -> str:
     )
 
 
+def service_token() -> str:
+    """The configured token, without stray spaces (start-up and every request agree)."""
+    return os.environ.get("AI_SERVICE_TOKEN", "").strip()
+
+
+def token_required() -> bool:
+    """Is a token a must? Fails closed: anything except an empty value or a clear no
+    (0, false, no, off) counts as yes, so a typo such as `ture` cannot switch it off."""
+    value = os.environ.get("AI_REQUIRE_TOKEN", "").strip().lower()
+    return value not in ("", "0", "false", "no", "off")
+
+
+_complained = False
+
+
+def _complain_once() -> None:
+    """The caller only sees a plain 401 (the backend turns it into a plain 502), so the
+    reason goes to this service's own log, once."""
+    global _complained
+    if not _complained:
+        _complained = True
+        log.error(
+            "AI_REQUIRE_TOKEN is set but AI_SERVICE_TOKEN is empty: refusing chats"
+        )
+
+
 def require_token(
     x_service_token: Annotated[str | None, Header()] = None,
 ) -> None:
     """If AI_SERVICE_TOKEN is set, /chat needs the same value in X-Service-Token.
 
     The backend is this service's only caller. On a public host the token stops anyone
-    else from spending the model's quota. Unset = no check (local development).
+    else from spending the model's quota. Unset = no check (local development), unless
+    AI_REQUIRE_TOKEN says a token is a must: then a missing token refuses EVERY chat
+    with the same 401 as a wrong one (nothing tells a stranger the service is
+    misconfigured; the service also refuses to start without one, see app/main.py).
     """
-    expected = os.environ.get("AI_SERVICE_TOKEN", "")
+    expected = service_token()
     if not expected:
+        if token_required():
+            _complain_once()
+            raise HTTPException(401, "Missing or wrong service token.")
         return
     if x_service_token is None or not hmac.compare_digest(
         x_service_token.encode(), expected.encode()

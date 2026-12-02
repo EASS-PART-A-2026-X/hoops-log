@@ -61,6 +61,8 @@ the backend sends the same value in an `X-Service-Token` header; without it `/ch
 `401` and nobody else can spend the model's quota. Unset (local development) there is no check.
 `/health` is always open. The per-minute limit lives in the backend, which faces the users.
 
+On a public host also set `AI_REQUIRE_TOKEN=true`: the service then refuses to start without a token, and refuses every chat (`401`) if the token ever goes missing, instead of silently running open. It fails closed: anything except an empty value or a clear no (`0`, `false`, `no`, `off`) means yes, so a typo cannot switch it off; a blank token counts as missing; a missing token gets the same `401` as a wrong one. The start-up check only runs where the app's start-up runs (not with `--lifespan off`), which is why every chat is refused too.
+
 ## API
 
 | Method | Path | What |
