@@ -1,3 +1,4 @@
+import os
 from collections.abc import Callable, Iterator
 from datetime import date
 
@@ -10,7 +11,7 @@ from sqlmodel import Session, SQLModel, create_engine
 
 from app import security
 from app.ai import chat_limiter, get_ai_client, status_cache
-from app.db import get_session
+from app.db import get_session, make_engine
 from app.main import app
 from app.models import Shot
 from app.users import User, username_key
@@ -59,13 +60,35 @@ def fresh_limits() -> None:
 
 @pytest.fixture
 def engine() -> Iterator[Engine]:
-    # One in-memory database per test; StaticPool keeps every connection on the
-    # same one.
-    engine = create_engine(
-        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
-    )
+    # By default one in-memory SQLite database per test; StaticPool keeps every
+    # connection on the same one. With TEST_DATABASE_URL set (scripts/postgres_check.py
+    # does it) the same tests run against that real server database instead, with all
+    # tables made new for each test.
+    server_url = os.getenv("TEST_DATABASE_URL")
+    if server_url:
+        engine = make_engine(server_url)
+        # Every test drops ALL tables of that database before and after it runs: refuse
+        # anything that is not a throwaway test database on this machine.
+        target = engine.url
+        if target.host not in ("localhost", "127.0.0.1") or "test" not in (
+            target.database or ""
+        ):
+            engine.dispose()
+            raise RuntimeError(
+                "TEST_DATABASE_URL must point at a database on this machine whose "
+                "name contains 'test': the tests delete everything in it"
+            )
+        SQLModel.metadata.drop_all(engine)
+    else:
+        engine = create_engine(
+            "sqlite://",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
     SQLModel.metadata.create_all(engine)
     yield engine
+    if server_url:
+        SQLModel.metadata.drop_all(engine)
     engine.dispose()
 
 

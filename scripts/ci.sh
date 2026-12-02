@@ -38,6 +38,7 @@ fi
 if [ "$mode" = "--docker" ]; then
   step "docker persistence + kill test" uv run python ../scripts/docker_check.py
   step "docker compose stack test"      uv run python ../scripts/compose_check.py
+  step "backend on a real Postgres"      uv run python ../scripts/postgres_check.py
 fi
 
 if [ -f ../frontend/package.json ]; then
