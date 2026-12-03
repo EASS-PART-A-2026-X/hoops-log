@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, createShot, fetchChartSvg, fetchMe, listShots, loginAccount, logoutAccount, registerAccount } from './api'
+import { ApiError, BACKEND_URL, createShot, fetchChartSvg, fetchMe, listShots, loginAccount, logoutAccount, registerAccount, UNREACHABLE_MESSAGE } from './api'
 import { clearToken, currentToken, onSessionEnded, setToken } from './auth/session'
 
 function memoryStorage() {
@@ -155,6 +155,8 @@ describe('loginAccount', () => {
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
     const error = (await loginAccount('a', 'b').catch((e: unknown) => e)) as ApiError
     expect(error.kind).toBe('unreachable')
+    expect(error.message).toBe(UNREACHABLE_MESSAGE)
+    expect(error.message).not.toContain(BACKEND_URL)
   })
 })
 

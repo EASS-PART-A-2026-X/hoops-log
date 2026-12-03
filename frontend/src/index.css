@@ -5563,3 +5563,35 @@ h3 {
   }
 
 }
+
+/* Phones: the tools wrap into a tall panel at the bottom, so the legend moves to the top (under the hint) instead
+   of hiding behind them, and the tools use the full width. */
+@media (max-width: 640px) {
+  .stage-frame .tools {
+    left: 12px;
+    right: 12px;
+  }
+
+  /* One line, never two, so the legend's fixed top below can never collide with it (also in Hebrew). */
+  .stage-hint {
+    max-width: calc(100% - 28px);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .stage-frame .legend {
+    top: 48px;
+    bottom: auto;
+    left: 12px;
+    right: 12px;
+  }
+}
+
+/* Phones only (tablets keep one-finger tilt). A finger on the court must not trap the page: a vertical swipe scrolls the page, a sideways one turns the
+   court, two fingers pinch it. (The canvas sets touch-action inline, hence !important.) */
+@media (pointer: coarse) and (max-width: 640px) {
+  .stage-canvas canvas {
+    touch-action: pan-y !important;
+  }
+}

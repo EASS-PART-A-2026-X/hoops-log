@@ -123,7 +123,7 @@ Settings (environment variables): `E2E_CHANNEL=msedge` (or `chrome`) uses an ins
 
 ## If something goes wrong
 
-- **"Can't reach the backend at http://localhost:8000. Is it running?":** the backend is not running, or it is on another port. Start it (step 1) or set `VITE_BACKEND_URL`.
+- **"Can't reach the server. Try again in a moment.":** the backend is not running, or it is on another port. Start it (step 1) or set `VITE_BACKEND_URL`.
 - **A blank page and `504 Outdated Optimize Dep` in the browser console:** the dev server has a stale dependency cache (this happens after `npm install` adds a package). Stop `npm run dev` (Ctrl+C) and start it again.
 - **The 3D court or Deni's 3D figure does not show:** the browser has no WebGL. The map falls back to the backend's flat chart, and Deni to a drawn face (see "Without WebGL" below).
 - **Deni does not speak:** browsers block speech until you have clicked something on the page, and the sound button (top bar) and his Voice switch must be on. A browser with no text to speech at all stays silent (the caption still shows); the HD voice button can still give him a voice there if the browser supports WebAssembly and AudioContext.
