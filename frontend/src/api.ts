@@ -184,7 +184,7 @@ async function request<T>(path: string, init: RequestInit = {}, options: Options
     if (controller.signal.aborted) {
       throw new ApiError('timeout', 'The server took too long to answer. Try again.')
     }
-    throw new ApiError('unreachable', `Can't reach the backend at ${BACKEND_URL}. Is it running?`)
+    throw new ApiError('unreachable', `Can't reach the server. Check your connection and try again in a moment.`)
   } finally {
     clearTimeout(timer)
     options.signal?.removeEventListener('abort', giveUp)
@@ -403,7 +403,7 @@ export async function fetchChartSvg(player: string): Promise<string> {
     return await response.text()
   } catch (error) {
     if (error instanceof ApiError) throw error
-    throw new ApiError('unreachable', `Can't reach the backend at ${BACKEND_URL}. Is it running?`)
+    throw new ApiError('unreachable', `Can't reach the server. Check your connection and try again in a moment.`)
   } finally {
     clearTimeout(timer)
   }

@@ -15,9 +15,9 @@ test.describe('when the backend is not there', () => {
     await page.goto('/')
     // On the court: a plain sentence and a way to try again.
     await expect(page.getByText('Could not load the shots, so there is nothing to draw.')).toBeVisible({ timeout: 25_000 })
-    // In the shot list: the reason, with the address the page tried.
+    // In the shot list: the reason, in plain words (the address is not shown to the user).
     await openDrawer(page, 'list')
-    await expect(drawer(page).getByText(/Can't reach the backend at .*Is it running\?/)).toContainText(BACKEND_URL)
+    await expect(drawer(page).getByText(/Can't reach the server\./)).toBeVisible()
     await closeDrawer(page)
     down = false
     await page.getByRole('button', { name: 'Try again' }).filter({ visible: true }).first().click()

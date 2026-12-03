@@ -14,7 +14,7 @@ interface Props {
 
 /** What he says first, as his own message, so the chat reads as one conversation and not as an empty box. */
 const GREETING = 'Ask me about your shots, or tell me about a session: "hit one from the right corner, missed two from the left elbow".'
-const GREETING_OFFLINE = 'My AI helper is offline right now, so I cannot chat. You can still add a shot by hand from the Shots button.'
+const GREETING_OFFLINE = 'My AI helper is offline right now, so I cannot chat. You can still add a shot by hand from the Shots button, in the "Add a shot" tab.'
 
 /** Questions that are sent as they are, and one example that is only typed in (you finish it with your own shots). */
 const QUESTIONS = ['How am I shooting overall?', 'Where am I strongest?', 'How do I compare with the NBA?']
