@@ -61,7 +61,9 @@ services:
     autoDeploy: false
     envVars:
       - key: AI_MODEL
-        value: groq:openai/gpt-oss-120b
+        # A chain: the second model is asked when the first is rate-limited or down (Groq limits each model
+        # separately, same key). Not yet run through the evals: see ai-service/README.md.
+        value: groq:openai/gpt-oss-120b,groq:openai/gpt-oss-20b
       - key: GROQ_API_KEY # a secret: only here, never in Git
         sync: false
       - fromGroup: hoops-log-shared

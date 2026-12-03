@@ -5,15 +5,29 @@ Pydantic AI model name, for example `groq:openai/gpt-oss-120b`. `AI_MODEL=test` 
 library's built-in fake model (no key, no network, canned output): handy locally, and
 the response says `model: "test"` so a fake answer can never pass as a real one.
 Automated tests never use this module's real models: see tests/conftest.py.
+
+A chain: AI_MODEL may hold several names separated by commas. The first is asked first;
+when it fails at the provider (rate limit, over quota, down, too slow) the next one is
+asked, and so on (Pydantic AI's FallbackModel). Groq counts its limits per model, so
+other Groq models are a second life for the same key and the same privacy terms. The
+response says which model really answered.
 """
 
+import logging
 import os
 from functools import lru_cache
 
+from fastapi import HTTPException
 from pydantic_ai import Agent
+from pydantic_ai.exceptions import UserError
+from pydantic_ai.models import Model, infer_model
+from pydantic_ai.models.fallback import FallbackModel
+from pydantic_ai.models.groq import GroqModel
 
 from app.schemas import AgentChatResult, ProposedShot
 from app.spots import court_spot
+
+log = logging.getLogger(__name__)
 
 INSTRUCTIONS = """\
 You are Deni, a fan-made basketball coach character inspired by Deni Avdija, chatting
@@ -102,21 +116,48 @@ def model_settings_for(model: str) -> dict[str, object]:
         "temperature": 0.3,
         "max_retries": 0,
     }
-    if model.startswith("groq:"):
+    if model.startswith("groq:") and "gpt-oss" in model:
         # Fewer thinking tokens: faster answers and less of a small per-minute quota.
         settings["groq_reasoning_effort"] = "low"
     return settings
 
 
+def model_chain(spec: str) -> list[str]:
+    """'a,b,c' -> ['a', 'b', 'c'] (spaces and empty parts are ignored)."""
+    return [name.strip() for name in spec.split(",") if name.strip()]
+
+
+def _one_model(name: str) -> Model:
+    """A real model object for one name, with its own settings (only a Groq model that
+    thinks gets the reasoning setting: a plain model would refuse it)."""
+    settings = model_settings_for(name)
+    if name.startswith("groq:"):
+        return GroqModel(name.removeprefix("groq:"), settings=settings)  # type: ignore[arg-type]
+    return infer_model(name)
+
+
 def build_agent(model: str) -> Agent[None, AgentChatResult]:
-    """An agent for one model name. `retries` lets the model repair invalid output."""
+    """An agent for one model name, or for a chain 'a,b,c'. `retries` lets the model
+    repair invalid output.
+
+    One name stays a plain name (its key is only checked when it is first used). A chain
+    builds its models now, so a missing key of ANY of them is a set-up error at once."""
+    names = model_chain(model)
+    if len(names) <= 1:
+        single = names[0] if names else model
+        return Agent(
+            single,
+            output_type=AgentChatResult,
+            instructions=INSTRUCTIONS,
+            retries=2,
+            defer_model_check=True,
+            model_settings=model_settings_for(single),  # type: ignore[arg-type]
+        )
     return Agent(
-        model,
+        FallbackModel(*[_one_model(name) for name in names]),
         output_type=AgentChatResult,
         instructions=INSTRUCTIONS,
         retries=2,
-        defer_model_check=True,
-        model_settings=model_settings_for(model),  # type: ignore[arg-type]
     )
 
 
@@ -131,6 +172,12 @@ def _cached_agent(model: str) -> Agent[None, AgentChatResult]:
 
 
 def get_agent() -> Agent[None, AgentChatResult] | None:
-    """FastAPI dependency: the agent for the configured model, or None."""
+    """FastAPI dependency: the agent for the configured model (or chain), or None."""
     model = configured_model()
-    return _cached_agent(model) if model else None
+    if not model:
+        return None
+    try:
+        return _cached_agent(model)
+    except UserError as error:  # a chain with a missing key or an unknown provider
+        log.error("AI model setup problem: %s", error)
+        raise HTTPException(503, "The AI model is not set up correctly.") from error

@@ -50,6 +50,16 @@ export GROQ_API_KEY=...            # your own key, from the provider's console
 AI_MODEL=groq:openai/gpt-oss-120b uv run fastapi dev --port 8001
 ```
 
+### A chain of models (fallback)
+
+`AI_MODEL` may hold several names separated by commas:
+
+```bash
+AI_MODEL=groq:openai/gpt-oss-120b,groq:openai/gpt-oss-20b uv run fastapi dev --port 8001
+```
+
+The first model is asked first. If it fails at the provider (rate limit, over quota, an error, no answer in 30 s) the next one is asked, and so on (Pydantic AI's `FallbackModel`). Groq counts its limits per model, so a second Groq model is a second quota on the same key and under the same privacy terms; a model from another provider would need its own key and its own terms. The response's `model` says which model really answered, and `/health` lists the whole chain. If every model is rate-limited with a short wait, the service waits once (as for a single model) and asks the chain again; if all fail, the answer is the most useful plain error (busy 429, then slow 504, otherwise 502). A missing key for any model of the chain is a 503 at once. A model that answers with unusable output is NOT replaced by the next (its 2 repair attempts are used first, then 502). Each model of the chain must be run through the evals before it is trusted: a model that passes less often is a worse answer, not just a slower one. The 30 s call limit and the 60 s request limit still apply to the whole chain, so a chain of slow models ends in a 504.
+
 With `AI_MODEL` unset, `/health` still answers (with `"model": null`) and `/chat` answers `503`.
 The backend's `GET /chat/status` reads that `model` field: no model means the app shows the
 manual add-shot form.
@@ -115,7 +125,7 @@ Answer (`200`):
 |---|---|
 | 401 | `AI_SERVICE_TOKEN` is set and the `X-Service-Token` header is missing or wrong. |
 | 422 | The request does not fit the contract (see above). |
-| 429 | The provider says rate limit or quota. Try again in a minute. |
+| 429 | The provider says rate limit or quota (for a chain: every model failed and at least one of them for that reason). Try again in a minute. |
 | 502 | The provider failed, or the model kept returning output that does not fit the contract (it gets 2 repair attempts), or one request used more than 6 model calls or 20,000 tokens. |
 | 500 | Something nobody planned for. A plain sentence; the details go to the server log only. |
 | 503 | No `AI_MODEL`, or the model is set up wrong (missing key, unknown provider). |

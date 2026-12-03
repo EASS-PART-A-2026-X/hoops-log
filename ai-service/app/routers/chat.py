@@ -10,6 +10,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic_ai import Agent, UsageLimits
 from pydantic_ai.exceptions import (
+    FallbackExceptionGroup,
     ModelAPIError,
     ModelQuotaExceededError,
     ModelRateLimitError,
@@ -73,14 +74,38 @@ async def _sleep(seconds: float) -> None:
     await asyncio.sleep(seconds)
 
 
+def _failures(error: BaseException) -> list[BaseException]:
+    """The separate failures behind an error: a chain whose models all failed raises
+    ONE group holding what each model said; a single model raises its own error."""
+    if isinstance(error, FallbackExceptionGroup):
+        return list(error.exceptions)
+    return [error]
+
+
+def _short_wait(error: BaseException) -> float | None:
+    """If EVERY model failed on a rate limit that names a short wait, the soonest of
+    those waits in seconds; otherwise None (another failure, or a wait not worth it)."""
+    waits = []
+    for failure in _failures(error):
+        if not isinstance(failure, ModelRateLimitError):
+            return None
+        wait = rate_limit_wait(failure)
+        if wait is None or wait > MAX_RATE_LIMIT_WAIT_SECONDS:
+            return None
+        waits.append(wait)
+    return min(waits) if waits else None
+
+
 async def _run(agent: Agent[None, AgentChatResult], prompt: str):
     """One model run, with a single visible wait-and-ask-again when the provider's rate
-    limit says to wait a few seconds. A second rate limit is passed on as it is."""
+    limit says to wait a few seconds. With a chain the models were already tried one
+    after the other; this wait is only for when ALL of them are rate-limited. A second
+    rate limit is passed on as it is."""
     try:
         return await agent.run(prompt, usage_limits=LIMITS)
-    except ModelRateLimitError as error:
-        wait = rate_limit_wait(error)
-        if wait is None or wait > MAX_RATE_LIMIT_WAIT_SECONDS:
+    except (ModelRateLimitError, FallbackExceptionGroup) as error:
+        wait = _short_wait(error)
+        if wait is None:
             raise
         log.info("AI model rate-limited; waiting %.1f s, then asking once more", wait)
         await _sleep(wait + WAIT_MARGIN_SECONDS)
@@ -172,6 +197,29 @@ async def chat(body: ChatRequest, agent: AgentDep) -> ChatResponse:
     except UserError as error:  # the model is set up wrong: no key, unknown provider...
         log.error("AI model setup problem: %s", error)
         raise HTTPException(503, "The AI model is not set up correctly.") from error
+    except FallbackExceptionGroup as group:
+        # Every model of the chain failed. Say the most useful true thing: busy beats
+        # slow beats broken.
+        failures = _failures(group)
+        log.warning(
+            "every AI model of the chain failed: %s",
+            "; ".join(f"{type(f).__name__}: {f}" for f in failures),
+        )
+        if any(
+            isinstance(f, (ModelRateLimitError, ModelQuotaExceededError))
+            for f in failures
+        ):
+            raise HTTPException(
+                429, "The AI model is busy. Try again in a minute."
+            ) from group
+        if all(
+            isinstance(f, (ModelRequestTimeout, ModelTimeoutError, TimeoutError))
+            for f in failures
+        ):
+            raise HTTPException(504, "The AI model took too long to answer.") from group
+        raise HTTPException(
+            502, "The AI model could not give a usable answer."
+        ) from group
     except (ModelRateLimitError, ModelQuotaExceededError) as error:
         log.warning("AI model busy or over quota: %s", error)
         raise HTTPException(
