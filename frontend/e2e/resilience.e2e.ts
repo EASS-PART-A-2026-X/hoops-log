@@ -2,7 +2,7 @@ import { BACKEND_URL } from './env'
 import { addShotViaForm, closeDrawer, drawer, expect, kpi, makeShots, notice, openApp, openDrawer, shotRow, test } from './support'
 
 test.describe('when the backend is not there', () => {
-  test('the court says the shots could not load, the list names the address, and Try again recovers', async ({ page, api, guard }) => {
+  test('the court says the shots could not load, the list explains it in plain words (no address), and Try again recovers', async ({ page, api, guard }) => {
     // Only the shot list's own request, and the check of the stored login that runs first, are refused on purpose;
     // any other failed request still fails the test.
     guard.allow(/^request failed: GET \S+\/shots\?\S* net::ERR_CONNECTION_REFUSED$/)
@@ -17,7 +17,8 @@ test.describe('when the backend is not there', () => {
     await expect(page.getByText('Could not load the shots, so there is nothing to draw.')).toBeVisible({ timeout: 25_000 })
     // In the shot list: the reason, in plain words (the address is not shown to the user).
     await openDrawer(page, 'list')
-    await expect(drawer(page).getByText(/Can't reach the server\./)).toBeVisible()
+    await expect(drawer(page).getByText("Can't reach the server. Try again in a moment.")).toBeVisible()
+    await expect(drawer(page)).not.toContainText(BACKEND_URL)
     await closeDrawer(page)
     down = false
     await page.getByRole('button', { name: 'Try again' }).filter({ visible: true }).first().click()

@@ -69,6 +69,9 @@ export interface RegisterInput {
 
 // Vite exposes VITE_* variables to browser code at build time. The request leaves the
 // user's browser, so this must be an address that works from the user's machine.
+/** Shown when the browser cannot reach the backend. Plain words on purpose: no address (a user cannot act on it). */
+export const UNREACHABLE_MESSAGE = "Can't reach the server. Try again in a moment."
+
 export const BACKEND_URL = (
   import.meta.env.VITE_BACKEND_URL ?? 'http://localhost:8000'
 ).replace(/\/+$/, '')
@@ -184,7 +187,7 @@ async function request<T>(path: string, init: RequestInit = {}, options: Options
     if (controller.signal.aborted) {
       throw new ApiError('timeout', 'The server took too long to answer. Try again.')
     }
-    throw new ApiError('unreachable', `Can't reach the server. Check your connection and try again in a moment.`)
+    throw new ApiError('unreachable', UNREACHABLE_MESSAGE)
   } finally {
     clearTimeout(timer)
     options.signal?.removeEventListener('abort', giveUp)
@@ -403,7 +406,7 @@ export async function fetchChartSvg(player: string): Promise<string> {
     return await response.text()
   } catch (error) {
     if (error instanceof ApiError) throw error
-    throw new ApiError('unreachable', `Can't reach the server. Check your connection and try again in a moment.`)
+    throw new ApiError('unreachable', UNREACHABLE_MESSAGE)
   } finally {
     clearTimeout(timer)
   }

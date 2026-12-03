@@ -5572,6 +5572,15 @@ h3 {
     right: 12px;
   }
 
+  /* One line, never two, so the legend's fixed top below can never collide with it (also in Hebrew). */
+  .stage-hint {
+    left: 14px;
+    max-width: calc(100% - 28px);
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
   .stage-frame .legend {
     top: 48px;
     bottom: auto;
