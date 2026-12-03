@@ -5574,7 +5574,6 @@ h3 {
 
   /* One line, never two, so the legend's fixed top below can never collide with it (also in Hebrew). */
   .stage-hint {
-    left: 14px;
     max-width: calc(100% - 28px);
     overflow: hidden;
     white-space: nowrap;
@@ -5589,9 +5588,9 @@ h3 {
   }
 }
 
-/* A finger on the court must not trap the page: a vertical swipe scrolls the page, a sideways one turns the
+/* Phones only (tablets keep one-finger tilt). A finger on the court must not trap the page: a vertical swipe scrolls the page, a sideways one turns the
    court, two fingers pinch it. (The canvas sets touch-action inline, hence !important.) */
-@media (pointer: coarse) {
+@media (pointer: coarse) and (max-width: 640px) {
   .stage-canvas canvas {
     touch-action: pan-y !important;
   }
