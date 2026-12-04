@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import App from './App'
-import { fetchMe, logoutAccount } from './api'
+import { ApiError, fetchMe, logoutAccount } from './api'
 import type { User } from './api'
 import AuthScreen from './auth/AuthScreen'
 import { currentToken, onSessionEnded } from './auth/session'
@@ -10,6 +10,8 @@ import TitleScreen from './TitleScreen'
 const ENDED = 'Your login ended. Please log in again.'
 /** How long to wait before asking the backend who is logged in again, when it could not be reached. */
 const WHO_AM_I_RETRY_MS = 3000
+/** ...and never less often than this (the wait grows by half each time). */
+const WHO_AM_I_RETRY_MAX_MS = 15_000
 
 /**
  * What comes first: the title screen, then (unless you are already logged in) the login screen, then the app.
@@ -47,13 +49,15 @@ export default function Root() {
   })
 
   // On load: is the stored token still good? If the backend cannot be reached (a free host that sleeps takes up to a
-  // minute to wake), the app is shown at once, but the question is asked again every few seconds until it is
-  // answered: without the answer the app does not know who you are, and "Save" on Deni's shots stays dimmed.
+  // minute to wake), the app is shown at once, but the question is asked again, a little less often each time, until
+  // it is answered: without the answer the app does not know who you are, and "Save" on Deni's shots stays dimmed.
   useEffect(() => {
     if (currentToken() === null) return
     let cancelled = false
     let timer: number | undefined
-    const check = (first: boolean) => {
+    const check = (attempt: number) => {
+      // A retry that comes after a log out must not ask anything: there is no login to check any more.
+      if (attempt > 0 && currentToken() === null) return
       void fetchMe()
         .then((me) => {
           if (cancelled) return
@@ -61,26 +65,31 @@ export default function Root() {
             setUser(me)
             setSignedIn(true)
             setOwnTitle(true)
-          } else {
+          } else if (attempt === 0) {
             setSignedIn(false)
             setNotice(ENDED)
             setTitleVisible(shouldShowTitle())
             setAuthShown(true)
           }
+          // On a later try the app is already on show: the 401 itself told it the login is over (onSessionEnded
+          // below), which puts the login screen on top and keeps the app (and anything typed) underneath.
         })
-        .catch(() => {
-          // The backend cannot be reached, so the token cannot be checked. Show the app: it says plainly
-          // that it cannot reach the backend, and it keeps asking until the backend is back.
+        .catch((error: unknown) => {
+          // The backend cannot be reached (or is failing), so the token cannot be checked. Show the app: it says
+          // plainly that it cannot reach the backend. Only a failure that may pass is asked again.
           if (cancelled) return
           setSignedIn(true)
           setOwnTitle(true)
-          timer = window.setTimeout(() => check(false), WHO_AM_I_RETRY_MS)
+          const kind = error instanceof ApiError ? error.kind : 'unreachable'
+          if (kind !== 'unreachable' && kind !== 'timeout' && kind !== 'server') return
+          const wait = Math.min(WHO_AM_I_RETRY_MS * 1.5 ** attempt, WHO_AM_I_RETRY_MAX_MS)
+          timer = window.setTimeout(() => check(attempt + 1), wait)
         })
         .finally(() => {
-          if (first && !cancelled) setChecking(false)
+          if (attempt === 0 && !cancelled) setChecking(false)
         })
     }
-    check(true)
+    check(0)
     return () => {
       cancelled = true
       window.clearTimeout(timer)

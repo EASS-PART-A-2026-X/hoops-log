@@ -207,7 +207,7 @@ describe('a visitor who has a token', () => {
       expect(await screen.findByRole('main', { name: 'the app' })).toBeTruthy()
       expect(screen.getByTestId('who').textContent).toBe('nobody')
       await vi.advanceTimersByTimeAsync(3100)
-      await vi.advanceTimersByTimeAsync(3100)
+      await vi.advanceTimersByTimeAsync(4600) // the second wait is 4.5 s
       expect((await screen.findByTestId('who')).textContent).toBe('Yuly')
       expect(fetchMe).toHaveBeenCalledTimes(3)
       await vi.advanceTimersByTimeAsync(10_000)
@@ -217,16 +217,72 @@ describe('a visitor who has a token', () => {
     }
   })
 
-  it('a login that turns out to be over, found on a later try, shows the login screen', async () => {
+  it('a login that turns out to be over, found on a later try, shows the login screen over the app (which stays)', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
       setToken('maybe')
-      fetchMe.mockRejectedValueOnce(new ApiError('unreachable', "Can't reach the backend")).mockResolvedValue(null)
+      fetchMe
+        .mockRejectedValueOnce(new ApiError('unreachable', "Can't reach the backend"))
+        // What the real fetchMe does on a 401: the token is dropped and the app is told, then it answers "nobody".
+        .mockImplementation(async () => {
+          clearToken()
+          notifySessionEnded()
+          return null
+        })
       await mount()
       await screen.findByRole('main', { name: 'the app' })
       await vi.advanceTimersByTimeAsync(3100)
       expect(await screen.findByRole('dialog', { name: /log in/i })).toBeTruthy()
       expect(screen.getByRole('status').textContent).toBe('Your login ended. Please log in again.')
+      expect(screen.getByRole('main', { name: 'the app' })).toBeTruthy() // not unmounted: typing is not lost
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('logging out while a retry is waiting cancels it: no question, no "login ended" notice', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      setToken('maybe')
+      fetchMe.mockRejectedValue(new ApiError('unreachable', "Can't reach the backend"))
+      logoutAccount.mockImplementation(async () => clearToken())
+      await mount()
+      await screen.findByRole('main', { name: 'the app' })
+      await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole('button', { name: 'log out' }))
+      expect(await screen.findByLabelText('Username or email')).toBeTruthy()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(fetchMe).toHaveBeenCalledTimes(1)
+      expect(screen.queryByRole('status')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('asks less and less often, and stops for a failure that will not pass by waiting', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      setToken('maybe')
+      fetchMe.mockRejectedValue(new ApiError('unreachable', "Can't reach the backend"))
+      await mount()
+      await screen.findByRole('main', { name: 'the app' })
+      expect(fetchMe).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(3100) // 3 s after the first try
+      expect(fetchMe).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(3100) // the next wait is 4.5 s: not yet
+      expect(fetchMe).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(fetchMe).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(120_000) // never less often than every 15 s
+      expect(fetchMe.mock.calls.length).toBeGreaterThan(6)
+      expect(fetchMe.mock.calls.length).toBeLessThan(14)
+
+      cleanup()
+      fetchMe.mockReset()
+      fetchMe.mockRejectedValue(new ApiError('rate_limited', 'Too many attempts.'))
+      await mount()
+      await screen.findByRole('main', { name: 'the app' })
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(fetchMe).toHaveBeenCalledTimes(1) // a 429 is not asked again
     } finally {
       vi.useRealTimers()
     }
