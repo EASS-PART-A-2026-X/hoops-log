@@ -15,7 +15,7 @@ browser -> hoops-log (static site) -> hoops-log-backend -> Neon Postgres
 | Frontend | Render static site `hoops-log` | `https://hoops-log.onrender.com` | the page loads |
 | Backend | Render web service `hoops-log-backend` | `https://hoops-log-backend.onrender.com` | `GET /health` -> `{"status":"ok"}` |
 | AI service | Render web service `hoops-log-ai` | `https://hoops-log-ai.onrender.com` | `GET /health` -> `{"status":"ok","model":"groq:...,groq:..."}` (a `null` model means `AI_MODEL` is not set) |
-| Database | Neon Postgres (EU) | its own dashboard | the backend works |
+| Database | Neon Postgres (EU) | its own dashboard | logging in works. **The backend's `/health` does not touch the database**, so a green `/health` proves nothing about it |
 | Model | Groq (free tier) | console.groq.com | the AI service answers |
 | Analytics | PostHog (EU) | its own dashboard | events arrive; **not** needed for the app to work |
 
@@ -27,22 +27,23 @@ own page is the truth. Region: Frankfurt for everything.
 1. Open `https://hoops-log-backend.onrender.com/health` and `https://hoops-log-ai.onrender.com/health`.
    **The first request after a quiet spell takes 30-60 s** (free services sleep after 15 minutes). Wait.
 2. Open the site, log in, check that the court shows shots and Deni answers one question.
-3. The five checks of [deploy.md](deploy.md) step 4 (CORS, AI closed to strangers, login limits)
-   are the full acceptance test after a deploy.
+3. After a deploy, the checks of [deploy.md](deploy.md) step 4 are the full acceptance test (CORS, the AI
+   service closed to strangers, login limits). The login-limit check needs two networks and locks a
+   throwaway account on purpose: run it after a deploy, **not** in an emergency.
 
 ## What a visitor sees, and what to do
 
 | What they see | Usual cause | What to do |
 |---|---|---|
-| "Waking up the servers… up to a minute" | The free services were asleep. This is normal and the page waits for them | Nothing. If it is still there after **3 minutes**, check the backend's `/health` and its page in Render (status, Events, Logs) |
-| "Can't reach the server. Try again in a moment." | The backend is down, still waking, or the browser is offline | Open the backend `/health`. No answer: Render dashboard -> `hoops-log-backend` -> Events/Logs. The app keeps asking by itself, so it recovers without a reload |
-| The court shows "Could not load the shots" | The backend answered with an error, or was unreachable | Same as above; `Try again` on the court. If the backend is up, read its logs; a database problem shows there |
+| "Waking up the servers… up to a minute" | The free services were asleep. This is normal and the page waits for them | Nothing. The page waits at most about **75 seconds**; after that the notice goes and the normal errors below show. If they do, check the backend's `/health` and its page in Render (status, Events, Logs) |
+| "Can't reach the server. Try again in a moment." | The backend is down, still waking, or the browser is offline | Open the backend `/health`. No answer: Render dashboard -> `hoops-log-backend` -> Events/Logs. The page keeps asking by itself **who is logged in** (every 3 s, growing to 15 s), so a returning visitor's name appears when the backend is back |
+| The court shows "Could not load the shots" | The backend answered with an error, or was unreachable | The shots list does **not** retry by itself: press `Try again` on the court (or reload). If the backend is up, read its logs; a database problem shows there |
 | Deni "offline", or the add-by-hand form instead of "Tell Deni" | The AI service is asleep, down, or has no model | The page asks again every 5 s for 90 s after it opens (a waking service is noticed). Open the AI `/health`. `model: null` -> set `AI_MODEL` on `hoops-log-ai` and redeploy it. Down -> its Logs |
 | Deni: "the free AI model has a usage limit… try again in a minute" | **Every** model of the chain is rate-limited (Groq's free tier counts per model) | Wait a minute. Frequent? See Groq's console for the limits; add another model to `AI_MODEL` (comma separated, evaluate it first) or use a paid key |
 | Deni answers off-topic or badly | Prompt or model behavior | The prompt is in `ai-service/app/agent.py`. Change it only together with a run of the evals (`ai-service/evals`), and record the result |
-| "Your login ended. Please log in again." | The token expired (7 days) or was ended by a logout elsewhere | Log in again. Nothing is lost |
-| Login: "Too many attempts" | The login limiter (8 failures per account, and a per-visitor limit) | Wait; it is working as designed |
-| The browser console shows a CORS error | `FRONTEND_ORIGINS` on the backend does not match the site's address exactly (no trailing slash, `https`) | Fix the value, redeploy the **backend** |
+| "Your login ended. Please log in again." | The token expired (7 days), or the account has more than 10 live logins (the oldest one ends), or the database was replaced. A logout only ends that one device's login | Log in again. Nothing is lost, unless the database was replaced |
+| Login or sign-up: "Too many attempts" | The limiters, which live **in the backend's memory** (a restart or redeploy clears them): login 8 wrong passwords per account and a per-visitor limit within 5 minutes; sign-up 30 per hour per visitor (the values in `render.yaml`) | Wait; it is working as designed. A restart of the backend clears them, which is a last resort |
+| The browser console shows a CORS error | **First** check the backend's `/health`: a sleeping or crashed backend also shows up in the browser as a CORS error. If it is up: `FRONTEND_ORIGINS` does not match the site's address exactly (no trailing slash, `https`) | Fix the value, redeploy the **backend** |
 | Blank page or old behavior after a deploy | The frontend build failed, or `VITE_*` values changed without a rebuild | Render -> `hoops-log` -> Events: read the build log. `VITE_*` values are baked in at **build** time: change, then *Clear build cache & deploy* |
 | **Both** web services stopped in the middle of the month | The free plan's 750 instance hours a month (shared by the two web services) ran out | They come back next month, or upgrade one service. Do not ping the services around the clock: that is what uses the hours up |
 | No PostHog events | The visitor blocks trackers or sends Do Not Track, or the key was not set at build | Not an outage. Check `VITE_PUBLIC_POSTHOG_KEY` in the frontend's build values |
@@ -58,15 +59,20 @@ Deploys are **by hand** on purpose (`autoDeploy: false` in `render.yaml`): Rende
 | Backend code, `FRONTEND_ORIGINS`, `AI_SERVICE_URL`, `DATABASE_URL`, the limits | the **backend** |
 | AI service code, `AI_MODEL`, `GROQ_API_KEY` | the **AI service** |
 
-Order when several changed: AI service, backend, frontend. Before deploying, `main` must have a green
+Order when several changed: AI service, backend, frontend. Why: the backend needs the AI service's
+address and token to be right, and the frontend is built with the backend's and AI service's
+addresses baked in, so it goes last. Before deploying, `main` must have a green
 `ci` and a green full `e2e` (Actions tab). After deploying, run the checks above. A service that was
 asleep needs its first minute before `/health` answers.
 
 **Roll back:** Render -> the service -> *Events* -> pick the earlier deploy -> *Rollback*. After a
-rollback, run the health checks above. There is no database migration tool: at start the backend
-creates the tables that are **missing** and never changes one that exists (`backend/app/db.py`). So
-a release that adds a table rolls back cleanly, but a release that changes an existing table (a new
-column) needs a manual change in Neon, and rolling it back needs the reverse.
+rollback, run the health checks above. **A rollback restores the code, not the environment values**:
+if a value was changed (for example `AI_MODEL`), change it back by hand too. There is no database
+migration tool: at start the backend creates the tables that are **missing** and adds one known
+column, `shot.owner_id`, to databases made before accounts existed (`backend/app/db.py`). Nothing
+else is changed. So a release that adds a table rolls back cleanly, but a release that changes
+any other existing table needs a **manual change in Neon**, and rolling it back needs the reverse.
+Before any manual change, make a copy first (in Neon, create a branch of the database).
 
 ## Secrets and keys
 
@@ -76,8 +82,8 @@ private local copy of the values may exist on the owner's computer; treat it lik
 | Secret | Rotate by |
 |---|---|
 | `GROQ_API_KEY` | Create a new key in the Groq console, put it in `hoops-log-ai` -> Environment, redeploy the AI service, then delete the old key |
-| `AI_SERVICE_TOKEN` | Render -> Environment Groups -> `hoops-log-shared`: change the value (Render generated it once; type a new long random one if there is no regenerate button); redeploy the **backend and the AI service** (both read it) |
-| `DATABASE_URL` | Reset the password in Neon, copy the new **direct** connection string into `hoops-log-backend`, redeploy the backend |
+| `AI_SERVICE_TOKEN` | Render -> Environment Groups -> `hoops-log-shared`: change the value (Render generated it once; make a new one with `openssl rand -hex 32` if there is no regenerate button), then redeploy the **backend and the AI service** (both read it; check the service's Events that a deploy really ran, a saved value is not always a deploy). **Until both have been redeployed the chat is down** (the backend answers 502 for a token mismatch): do both right after each other |
+| `DATABASE_URL` | Reset the password in Neon, copy the new **direct** connection string into `hoops-log-backend`, redeploy the backend. **The site is down between the reset and the redeploy**, so do them together. Never leave the variable empty or missing: **without `DATABASE_URL` the backend silently uses a local SQLite file that is lost at every redeploy, and `/health` still says ok.** A URL of the wrong Neon project shows up as empty accounts and shots. After the change, log in with an existing account to prove it is the right database |
 | PostHog key | It is public by design (it ships in the page); nothing to rotate |
 
 If a key may have been seen by someone it should not have (pasted in chat, in a log, in a
@@ -95,8 +101,10 @@ together). More in [deploy.md](deploy.md) ("What to know").
 
 Render -> the service -> *Logs*. In the **AI service**: `AI model rate-limited; waiting` (a short
 limit, waited out once), `every AI model of the chain failed: ...` (names what each model said),
-`chat used N model calls, X input and Y output tokens` (what a request cost). In the **backend**:
-request errors and database trouble. Messages shown to players never carry keys or provider details;
+`chat used N model calls, X input and Y output tokens` (what a request cost), `AI model busy or over quota`,
+`AI model timed out`, `AI model setup problem` (a missing key or an unknown provider). In the **backend**:
+request errors and database trouble, and the warning `CLIENT_IP_HEADER is set but ...: using the
+connection's address` (visitors are then not told apart: see deploy.md step 4). Messages shown to players never carry keys or provider details;
 the details are only in the logs.
 
 ## Data
@@ -104,6 +112,14 @@ the details are only in the logs.
 Accounts, shots and saved chats are in Neon. Deleting the Neon project deletes everything. Check
 Neon's own backup / restore window in its dashboard (not verified here); an export is not automated.
 The shots of a test account are ordinary rows: there is no admin screen to delete accounts.
+
+**If Neon's free quota is used up** (1 GB of data or the compute hours; not tested here): expect the
+backend to answer with server errors and the court to say it could not load the shots. Look at
+Neon's usage page; the quota comes back with the next month, or upgrade.
+
+**If someone abuses the app** (sign-up is open): the quickest switches are lowering `REGISTER_ATTEMPTS`
+on the backend and redeploying, or *Suspend* the backend (or all three services) in Render. There is no
+admin screen and no way to ban one account.
 
 ## Known limits (honest list)
 
