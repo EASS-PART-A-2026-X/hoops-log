@@ -62,6 +62,8 @@ export default function Root() {
         .then((me) => {
           if (cancelled) return
           if (me) {
+            // An answer that comes in after a log out is about a login that is gone: ignore it.
+            if (currentToken() === null) return
             setUser(me)
             setSignedIn(true)
             setOwnTitle(true)
@@ -77,7 +79,7 @@ export default function Root() {
         .catch((error: unknown) => {
           // The backend cannot be reached (or is failing), so the token cannot be checked. Show the app: it says
           // plainly that it cannot reach the backend. Only a failure that may pass is asked again.
-          if (cancelled) return
+          if (cancelled || currentToken() === null) return // (no token: logged out meanwhile)
           setSignedIn(true)
           setOwnTitle(true)
           const kind = error instanceof ApiError ? error.kind : 'unreachable'

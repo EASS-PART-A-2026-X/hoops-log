@@ -258,6 +258,46 @@ describe('a visitor who has a token', () => {
     }
   })
 
+  it('an answer that arrives after a log out changes nothing (a question that was already on its way)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      setToken('maybe')
+      let answer: (u: User | null) => void = () => undefined
+      fetchMe
+        .mockRejectedValueOnce(new ApiError('unreachable', "Can't reach the backend"))
+        .mockImplementationOnce(() => new Promise<User | null>((resolve) => (answer = resolve))) // the retry, slow
+      logoutAccount.mockImplementation(async () => clearToken())
+      await mount()
+      await screen.findByRole('main', { name: 'the app' })
+      await vi.advanceTimersByTimeAsync(3100) // the retry is now on its way
+      await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(screen.getByRole('button', { name: 'log out' }))
+      expect(await screen.findByLabelText('Username or email')).toBeTruthy()
+      await act(async () => {
+        answer(YULY) // the old question is answered, too late
+        await vi.advanceTimersByTimeAsync(1000)
+      })
+      expect(screen.queryByRole('main', { name: 'the app' })).toBeNull() // no app behind the login screen
+      expect(screen.queryByRole('status')).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('leaving the page cancels a waiting retry', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      setToken('maybe')
+      fetchMe.mockRejectedValue(new ApiError('unreachable', "Can't reach the backend"))
+      await mount()
+      await screen.findByRole('main', { name: 'the app' })
+      cleanup() // unmount while a retry is waiting
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(fetchMe).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('asks less and less often, and stops for a failure that will not pass by waiting', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
