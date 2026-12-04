@@ -37,11 +37,49 @@ function setState(next: WakeState) {
   listeners.forEach((listener) => listener())
 }
 
+/** How soon /health is asked again when the host's front door answers with a 5xx while the service boots. */
+const RETRY_5XX_MS = 2000
+
+let disabled = false
+
+/** The unit tests have nothing asleep and no network: their setup file switches the wake-up off (this module's own tests on again). */
+export function disableWarmup(off: boolean) {
+  disabled = off
+}
+
+/** Wait, but wake up early when the signal aborts. */
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer)
+        resolve()
+      },
+      { once: true },
+    )
+  })
+}
+
+/** Ask /health until the backend answers (any answer but a 5xx), it fails at once (it is down, not asleep) or time is up. */
+async function probe(signal: AbortSignal): Promise<void> {
+  while (!signal.aborted) {
+    try {
+      const response = await fetch(`${BACKEND_URL}/health`, { signal })
+      if (response.status < 500) return
+      // A 5xx is the host's front door answering while the service boots, not the backend: ask again shortly.
+    } catch {
+      return // refused at once, or this wait was given up: nothing more to wait for
+    }
+    await pause(RETRY_5XX_MS, signal)
+  }
+}
+
 /** Start the wake-up (once). The promise resolves when the backend answered, or when waiting any longer is pointless. */
-export function startWarmup(options: { force?: boolean } = {}): Promise<void> {
+export function startWarmup(): Promise<void> {
   if (started) return started
-  // Tests have nothing asleep: nothing to wait for (a test of this module asks for the real thing with `force`).
-  if (import.meta.env.MODE === 'test' && !options.force) return Promise.resolve()
+  if (disabled) return Promise.resolve()
   startedAt = Date.now()
   const aiUrl = (import.meta.env.VITE_AI_URL as string | undefined)?.trim().replace(/\/+$/, '')
   if (aiUrl) void fetch(`${aiUrl}/health`, { mode: 'no-cors' }).catch(() => undefined)
@@ -49,14 +87,11 @@ export function startWarmup(options: { force?: boolean } = {}): Promise<void> {
   const controller = new AbortController()
   const slow = setTimeout(() => setState('waking'), SLOW_AFTER_MS)
   const giveUp = setTimeout(() => controller.abort(), GIVE_UP_MS)
-  started = fetch(`${BACKEND_URL}/health`, { signal: controller.signal })
-    .then(() => undefined)
-    .catch(() => undefined)
-    .finally(() => {
-      clearTimeout(slow)
-      clearTimeout(giveUp)
-      setState('ready')
-    })
+  started = probe(controller.signal).finally(() => {
+    clearTimeout(slow)
+    clearTimeout(giveUp)
+    setState('ready')
+  })
   return started
 }
 

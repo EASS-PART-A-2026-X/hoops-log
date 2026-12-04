@@ -82,8 +82,8 @@ services:
         value: "24"
       - key: VITE_BACKEND_URL # read at BUILD time: change it, then deploy the site again
         sync: false
-      - key: VITE_AI_URL # read at BUILD time: the AI service's address; the page pings it once so Deni is awake by login
-        value: https://hoops-log-ai.onrender.com
+      - key: VITE_AI_URL # read at BUILD time: the AI service's address (optional); the page pings it once so Deni is awake by login
+        sync: false
       - key: VITE_PUBLIC_POSTHOG_KEY # the public PostHog project token (not a secret)
         sync: false
       - key: VITE_PUBLIC_POSTHOG_HOST

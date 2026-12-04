@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Shot, User } from './api'
 
@@ -33,6 +33,9 @@ vi.mock('./api', async (importOriginal) => {
     createShot: vi.fn(),
   }
 })
+// Is the page still young enough to doubt a 'no AI helper' answer? The tests below decide.
+let stillWaking = false
+vi.mock('./warmup', async (importOriginal) => ({ ...(await importOriginal<typeof import('./warmup')>()), aiMayStillBeWaking: () => stillWaking }))
 // The 3D figure needs WebGL, which jsdom does not have.
 vi.mock('./coach/Deni3D', () => ({ default: () => <div data-testid="deni-3d" /> }))
 const track = vi.fn()
@@ -230,5 +233,61 @@ describe('adding a shot through the chat', () => {
     await userEvent.click(face())
     expect(within(screen.getByRole('log')).getByText('how am I doing?')).toBeTruthy()
     expect(within(screen.getByRole('log')).getByText('You made 3 of 6.')).toBeTruthy()
+  })
+})
+
+describe('an AI helper that is still waking up', () => {
+  afterEach(() => {
+    stillWaking = false
+    vi.useRealTimers()
+  })
+
+  it('is asked again every few seconds while the page is young, and the form goes away when it answers', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    stillWaking = true
+    available.mockResolvedValueOnce(false).mockResolvedValue(true)
+    await open()
+    await waitFor(() => expect(available).toHaveBeenCalledTimes(1))
+    await act(() => vi.advanceTimersByTimeAsync(5100))
+    expect(available).toHaveBeenCalledTimes(2)
+    await act(() => vi.advanceTimersByTimeAsync(20_000))
+    expect(available).toHaveBeenCalledTimes(2) // it answered "there": no more questions
+  })
+
+  it('stops asking when the page is left, and never asks twice at once', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    stillWaking = true
+    available.mockResolvedValue(false)
+    const view = await open()
+    await waitFor(() => expect(available).toHaveBeenCalledTimes(1))
+    await act(() => vi.advanceTimersByTimeAsync(5100))
+    expect(available).toHaveBeenCalledTimes(2) // one chain: one question per 5 s
+    view.unmount()
+    const asked = available.mock.calls.length
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(available).toHaveBeenCalledTimes(asked)
+  })
+
+  it('an answer that arrives after the page was left starts nothing new', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    stillWaking = true
+    let answer: (v: boolean) => void = () => undefined
+    available.mockImplementation(() => new Promise<boolean>((resolve) => (answer = resolve))) // never answered yet
+    const view = await open()
+    await waitFor(() => expect(available).toHaveBeenCalledTimes(1))
+    view.unmount()
+    answer(false) // the question was still in the air when the page went
+    await act(() => vi.advanceTimersByTimeAsync(60_000))
+    expect(available).toHaveBeenCalledTimes(1) // no timer was left behind
+  })
+
+  it('does not ask again once the page is no longer young', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    stillWaking = false
+    available.mockResolvedValue(false)
+    await open()
+    await waitFor(() => expect(available).toHaveBeenCalledTimes(1))
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(available).toHaveBeenCalledTimes(1)
   })
 })

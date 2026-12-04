@@ -80,18 +80,29 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
   // While the page is young the AI service may still be waking up (it sleeps on the free host): a "no" is asked
   // again every few seconds for a while, so the add-by-hand form does not appear for an helper that is just coming up.
   const aiTimer = useRef<number | undefined>(undefined)
+  // One question at a time: a newer one (from the coach opening, or a failed answer) replaces an older one, and so
+  // does leaving the page, so no timer is left running and two chains never poll side by side.
+  const aiAsk = useRef(0)
   const checkAi = useCallback(function ask() {
     window.clearTimeout(aiTimer.current)
+    const mine = ++aiAsk.current
     void whenBackendReady()
       .then(chatAvailable)
       .then((available) => {
+        if (mine !== aiAsk.current) return
         setAiAvailable(available)
         if (!available && aiMayStillBeWaking()) aiTimer.current = window.setTimeout(ask, AI_RECHECK_EVERY_MS)
       })
   }, [])
   useEffect(() => {
+    // Plain holders, not DOM nodes: the cleanup must bump the very same ones (see useShots for the same pattern).
+    const asks = aiAsk
+    const timer = aiTimer
     checkAi()
-    return () => window.clearTimeout(aiTimer.current)
+    return () => {
+      asks.current++
+      window.clearTimeout(timer.current)
+    }
   }, [checkAi])
   // The demo's shots cannot be added to: its drawer only ever shows the list.
   const toggleRef = useRef<HTMLButtonElement>(null)
