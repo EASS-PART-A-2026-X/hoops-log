@@ -9,6 +9,8 @@ test.describe('when the backend is not there', () => {
     // The page also asks whether Deni's AI helper is there; with the backend down that fails too, and means "not available".
     guard.allow(/^request failed: GET \S+\/chat\/status net::ERR_CONNECTION_REFUSED$/)
     guard.allow(/^request failed: GET \S+\/auth\/me net::ERR_CONNECTION_REFUSED$/)
+    // ...and the wake-up call the page makes when it opens (GET /health), which is refused too.
+    guard.allow(/^request failed: GET \S+\/health net::ERR_CONNECTION_REFUSED$/)
     await api.seed(makeShots(6, { seed: 81 }))
     let down = true
     await page.route(`${BACKEND_URL}/**`, (route) => (down ? route.abort('connectionrefused') : route.fallback()))
