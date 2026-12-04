@@ -20,6 +20,7 @@ browser -> hoops-log (static site) -> hoops-log-backend -> Neon Postgres
 | `FRONTEND_ORIGINS` | backend | the frontend's address once it exists, for example `https://hoops-log.onrender.com` |
 | `AI_SERVICE_URL` | backend | the AI service's address once it exists, for example `https://hoops-log-ai.onrender.com` |
 | `VITE_BACKEND_URL` | frontend (read at **build** time) | the backend's address, for example `https://hoops-log-backend.onrender.com` |
+| `VITE_AI_URL` | frontend (read at **build** time, optional) | the AI service's address, for example `https://hoops-log-ai.onrender.com`. The page pings its `/health` once on load (the answer is never read) so Deni is awake by the time someone logs in. Not set = it is simply not woken early. |
 | `VITE_PUBLIC_POSTHOG_KEY` | frontend (build time) | the public PostHog project token (`phc_...`): not a secret |
 
 Render may add a random suffix to a service name that is already taken: always copy the real address from the service's page.

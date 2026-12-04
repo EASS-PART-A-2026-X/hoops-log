@@ -5595,3 +5595,20 @@ h3 {
     touch-action: pan-y !important;
   }
 }
+
+/* The free servers are waking up: a calm bar under the top bar (and above the login form). */
+.waking-notice {
+  flex: none;
+  margin: 0;
+  padding: 8px clamp(16px, 3vw, 56px);
+  font-size: 14px;
+  color: #cfe0ff;
+  background: rgba(59, 130, 246, 0.14);
+  border-bottom: 1px solid rgba(127, 176, 255, 0.5);
+}
+
+.waking-notice.au-notice {
+  margin: 0 0 14px;
+  padding: 9px 12px;
+  border: 1px solid rgba(127, 176, 255, 0.5);
+}

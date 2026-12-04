@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ApiError, BACKEND_URL, createShot, fetchChartSvg, fetchMe, listShots, loginAccount, logoutAccount, registerAccount, UNREACHABLE_MESSAGE } from './api'
+import { ApiError, BACKEND_URL, LOGIN_TIMEOUT_MS, TIMEOUT_MS, createShot, fetchChartSvg, fetchMe, listShots, loginAccount, logoutAccount, registerAccount, UNREACHABLE_MESSAGE } from './api'
 import { clearToken, currentToken, onSessionEnded, setToken } from './auth/session'
 
 function memoryStorage() {
@@ -157,6 +157,28 @@ describe('loginAccount', () => {
     expect(error.kind).toBe('unreachable')
     expect(error.message).toBe(UNREACHABLE_MESSAGE)
     expect(error.message).not.toContain(BACKEND_URL)
+  })
+})
+
+describe('a login or sign-up on a sleeping server', () => {
+  it('is given a minute to answer, not the usual 10 seconds (waking the server takes that long)', async () => {
+    vi.useFakeTimers()
+    try {
+      fetchMock.mockImplementation(
+        (_url, init) =>
+          new Promise<Response>((resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')))
+            setTimeout(() => resolve(reply(200, LOGIN)), 40_000) // a slow wake-up
+          }),
+      )
+      const pending = loginAccount('yuly', 'correct horse battery')
+      await vi.advanceTimersByTimeAsync(TIMEOUT_MS + 1000) // the usual deadline has passed
+      await vi.advanceTimersByTimeAsync(40_000)
+      await expect(pending).resolves.toMatchObject({ username: 'Yuly' })
+      expect(LOGIN_TIMEOUT_MS).toBeGreaterThan(60_000)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

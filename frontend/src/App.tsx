@@ -23,6 +23,8 @@ import { trophiesOf, xpOf } from './game/profile'
 import ScoreBug, { MuteButton } from './ScoreBug'
 import LogoutButton from './auth/LogoutButton'
 import DemoBanner from './demo/DemoBanner'
+import WakingNotice from './WakingNotice'
+import { aiMayStillBeWaking, whenBackendReady } from './warmup'
 import EmptyLog from './demo/EmptyLog'
 import { DEMO_NAME, useDemoShots } from './demo/useDemoShots'
 import { play, unlockAudio } from './game/audio'
@@ -35,6 +37,8 @@ import { useCoachEvents } from './coach/useCoachEvents'
 
 /** The drawer covers the page below this width (the layout breakpoint in index.css). */
 const NARROW = '(max-width: 960px)'
+// How often "is the AI helper there?" is asked again while it may still be waking up.
+const AI_RECHECK_EVERY_MS = 5000
 
 interface Notice {
   kind: 'ok' | 'error'
@@ -73,8 +77,22 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
   const [drawerView, setDrawerView] = useState<'list' | 'add'>('list')
   // Is Deni's AI helper there? null = not asked yet (treated as there). When it is not, shots are added by hand.
   const [aiAvailable, setAiAvailable] = useState<boolean | null>(null)
-  const checkAi = useCallback(() => void chatAvailable().then(setAiAvailable), [])
-  useEffect(checkAi, [checkAi])
+  // While the page is young the AI service may still be waking up (it sleeps on the free host): a "no" is asked
+  // again every few seconds for a while, so the add-by-hand form does not appear for an helper that is just coming up.
+  const aiTimer = useRef<number | undefined>(undefined)
+  const checkAi = useCallback(function ask() {
+    window.clearTimeout(aiTimer.current)
+    void whenBackendReady()
+      .then(chatAvailable)
+      .then((available) => {
+        setAiAvailable(available)
+        if (!available && aiMayStillBeWaking()) aiTimer.current = window.setTimeout(ask, AI_RECHECK_EVERY_MS)
+      })
+  }, [])
+  useEffect(() => {
+    checkAi()
+    return () => window.clearTimeout(aiTimer.current)
+  }, [checkAi])
   // The demo's shots cannot be added to: its drawer only ever shows the list.
   const toggleRef = useRef<HTMLButtonElement>(null)
   // The trophy wall: a second drawer, from its own button in the top bar. Only one drawer is open at a time.
@@ -426,6 +444,7 @@ export default function App({ user = null, onLogout, skipTitle = false, hold = f
         </nav>
       </header>
 
+      <WakingNotice />
       {demo && <DemoBanner onExit={() => setDemoOn(false)} />}
 
       {/* Outside the tab views, so a notice is seen (and its timer is not wasted) on every tab. */}

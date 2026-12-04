@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, listShots } from './api'
 import type { Shot } from './api'
+import { whenBackendReady } from './warmup'
 
 type Result =
   | { ok: true; shots: Shot[]; truncated: boolean }
@@ -43,7 +44,11 @@ export function useShots() {
     // an unmount, ignore the older reply.
     const counter = latest
     const ticket = ++counter.current
-    void fetchList().then((result) => apply(ticket, result))
+    // The first load waits for the backend to wake up (the screens say so meanwhile): asking a sleeping server
+    // gives a timeout, which would look like an error.
+    void whenBackendReady()
+      .then(fetchList)
+      .then((result) => apply(ticket, result))
     return () => {
       counter.current++
     }

@@ -7,6 +7,10 @@ import '@fontsource/barlow-condensed/latin-600.css'
 import '@fontsource/barlow-condensed/latin-700.css'
 import './index.css'
 import Root from './Root.tsx'
+import { startWarmup } from './warmup'
+
+// Wake the free servers while the title and login screens are on show.
+void startWarmup()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
