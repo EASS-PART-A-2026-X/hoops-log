@@ -194,6 +194,43 @@ describe('a visitor who has a token', () => {
     expect(await screen.findByRole('main', { name: 'the app' })).toBeTruthy()
     expect(screen.getByTestId('who').textContent).toBe('nobody')
   })
+
+  it('keeps asking, and knows who you are as soon as the backend answers (Save on Deni\'s shots needs the name)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      setToken('maybe')
+      fetchMe
+        .mockRejectedValueOnce(new ApiError('unreachable', "Can't reach the backend"))
+        .mockRejectedValueOnce(new ApiError('timeout', 'The server took too long to answer.'))
+        .mockResolvedValue(YULY)
+      await mount()
+      expect(await screen.findByRole('main', { name: 'the app' })).toBeTruthy()
+      expect(screen.getByTestId('who').textContent).toBe('nobody')
+      await vi.advanceTimersByTimeAsync(3100)
+      await vi.advanceTimersByTimeAsync(3100)
+      expect((await screen.findByTestId('who')).textContent).toBe('Yuly')
+      expect(fetchMe).toHaveBeenCalledTimes(3)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(fetchMe).toHaveBeenCalledTimes(3) // it stops asking once it knows
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a login that turns out to be over, found on a later try, shows the login screen', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      setToken('maybe')
+      fetchMe.mockRejectedValueOnce(new ApiError('unreachable', "Can't reach the backend")).mockResolvedValue(null)
+      await mount()
+      await screen.findByRole('main', { name: 'the app' })
+      await vi.advanceTimersByTimeAsync(3100)
+      expect(await screen.findByRole('dialog', { name: /log in/i })).toBeTruthy()
+      expect(screen.getByRole('status').textContent).toBe('Your login ended. Please log in again.')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })
 
 describe('logging out', () => {

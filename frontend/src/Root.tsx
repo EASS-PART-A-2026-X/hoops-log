@@ -8,6 +8,8 @@ import { shouldShowTitle } from './game/titleSeen'
 import TitleScreen from './TitleScreen'
 
 const ENDED = 'Your login ended. Please log in again.'
+/** How long to wait before asking the backend who is logged in again, when it could not be reached. */
+const WHO_AM_I_RETRY_MS = 3000
 
 /**
  * What comes first: the title screen, then (unless you are already logged in) the login screen, then the app.
@@ -44,35 +46,44 @@ export default function Root() {
     userRef.current = user
   })
 
-  // On load: is the stored token still good?
+  // On load: is the stored token still good? If the backend cannot be reached (a free host that sleeps takes up to a
+  // minute to wake), the app is shown at once, but the question is asked again every few seconds until it is
+  // answered: without the answer the app does not know who you are, and "Save" on Deni's shots stays dimmed.
   useEffect(() => {
     if (currentToken() === null) return
     let cancelled = false
-    void fetchMe()
-      .then((me) => {
-        if (cancelled) return
-        if (me) {
-          setUser(me)
+    let timer: number | undefined
+    const check = (first: boolean) => {
+      void fetchMe()
+        .then((me) => {
+          if (cancelled) return
+          if (me) {
+            setUser(me)
+            setSignedIn(true)
+            setOwnTitle(true)
+          } else {
+            setSignedIn(false)
+            setNotice(ENDED)
+            setTitleVisible(shouldShowTitle())
+            setAuthShown(true)
+          }
+        })
+        .catch(() => {
+          // The backend cannot be reached, so the token cannot be checked. Show the app: it says plainly
+          // that it cannot reach the backend, and it keeps asking until the backend is back.
+          if (cancelled) return
           setSignedIn(true)
           setOwnTitle(true)
-        } else {
-          setNotice(ENDED)
-          setTitleVisible(shouldShowTitle())
-          setAuthShown(true)
-        }
-      })
-      .catch(() => {
-        // The backend cannot be reached, so the token cannot be checked. Show the app: it says plainly
-        // that it cannot reach the backend, and works again once the backend is back.
-        if (cancelled) return
-        setSignedIn(true)
-        setOwnTitle(true)
-      })
-      .finally(() => {
-        if (!cancelled) setChecking(false)
-      })
+          timer = window.setTimeout(() => check(false), WHO_AM_I_RETRY_MS)
+        })
+        .finally(() => {
+          if (first && !cancelled) setChecking(false)
+        })
+    }
+    check(true)
     return () => {
       cancelled = true
+      window.clearTimeout(timer)
     }
   }, [])
 
