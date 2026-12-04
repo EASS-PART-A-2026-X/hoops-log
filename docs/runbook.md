@@ -62,9 +62,11 @@ Order when several changed: AI service, backend, frontend. Before deploying, `ma
 `ci` and a green full `e2e` (Actions tab). After deploying, run the checks above. A service that was
 asleep needs its first minute before `/health` answers.
 
-**Roll back:** Render -> the service -> *Events* -> pick the earlier deploy -> *Rollback*. For the
-frontend, a rollback keeps the old build and its old `VITE_*` values. There is no database
-migration tool: the backend creates what it needs, so a rollback of the backend never needs a data fix.
+**Roll back:** Render -> the service -> *Events* -> pick the earlier deploy -> *Rollback*. After a
+rollback, run the health checks above. There is no database migration tool: at start the backend
+creates the tables that are **missing** and never changes one that exists (`backend/app/db.py`). So
+a release that adds a table rolls back cleanly, but a release that changes an existing table (a new
+column) needs a manual change in Neon, and rolling it back needs the reverse.
 
 ## Secrets and keys
 
@@ -74,7 +76,7 @@ private local copy of the values may exist on the owner's computer; treat it lik
 | Secret | Rotate by |
 |---|---|
 | `GROQ_API_KEY` | Create a new key in the Groq console, put it in `hoops-log-ai` -> Environment, redeploy the AI service, then delete the old key |
-| `AI_SERVICE_TOKEN` | Render -> Environment Groups -> `hoops-log-shared`: regenerate; redeploy the **backend and the AI service** (both read it) |
+| `AI_SERVICE_TOKEN` | Render -> Environment Groups -> `hoops-log-shared`: change the value (Render generated it once; type a new long random one if there is no regenerate button); redeploy the **backend and the AI service** (both read it) |
 | `DATABASE_URL` | Reset the password in Neon, copy the new **direct** connection string into `hoops-log-backend`, redeploy the backend |
 | PostHog key | It is public by design (it ships in the page); nothing to rotate |
 
