@@ -11,6 +11,7 @@ import { applyFilters, heatGrid, hexBins, hottestZone, summarize, TYPICAL_FG, zo
 import { lastName } from './court/players'
 import StyleSelect from './StyleSelect'
 import { play } from './game/audio'
+import { useWakeState } from './warmup'
 import type { HexCell, Typical } from './court/stats'
 import type { AreaFilter, ResultFilter } from './court/stats'
 
@@ -338,6 +339,7 @@ export default function ShotMap({ shots, loadError, retrying, onRetry, selectedI
   // The flat chart comes from a login-protected route, and an <img> cannot send the token: fetch it, show it from memory.
   const chart = useChartImage(failed !== null, activePlayer)
   const loading = shots === null
+  const waking = useWakeState() === 'waking'
   // The first-time welcome replaces the plain "no shots yet" line, with or without WebGL.
   const welcome = !!empty && shots !== null && shots.length === 0
   const label = loading
@@ -419,7 +421,7 @@ export default function ShotMap({ shots, loadError, retrying, onRetry, selectedI
                   </button>
                 </div>
               ) : (
-                (loading || !ready) && !welcome && <p className="stage-msg">Loading the court…</p>
+                (loading || !ready) && !welcome && <p className="stage-msg">{waking && loading ? 'Waking up the servers…' : 'Loading the court…'}</p>
               )}
               {selectedId !== null && !hiddenSelected && (
                 <button type="button" className="btn stage-clear" onClick={() => onSelect(null)}>

@@ -9,5 +9,5 @@ export default defineConfig({
     chunkSizeWarningLimit: 700,
   },
   // The unit tests never send analytics, even on a machine whose .env.local holds a real key.
-  test: { env: { VITE_PUBLIC_POSTHOG_KEY: '', VITE_PUBLIC_POSTHOG_HOST: '' } },
+  test: { env: { VITE_PUBLIC_POSTHOG_KEY: '', VITE_PUBLIC_POSTHOG_HOST: '' }, setupFiles: ['./src/test-setup.ts'] },
 })

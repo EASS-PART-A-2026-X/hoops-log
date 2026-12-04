@@ -82,6 +82,8 @@ export const TIMEOUT_MS = 10_000
 // Reading notes goes through an AI model, which can take a while. The deadlines are nested so the
 // inner one fires first (30 s a model call, 60 s the AI service, 70 s the backend, then this 90 s).
 export const CHAT_TIMEOUT_MS = 90_000
+// A login or sign-up may be the very first request after the free server went to sleep: waking it takes up to a minute.
+export const LOGIN_TIMEOUT_MS = 75_000
 export const PAGE_SIZE = 100 // the backend's maximum page
 export const MAX_PAGES = 50 // 5000 shots; past this the list is marked truncated
 
@@ -351,14 +353,14 @@ export async function deleteChatHistory(): Promise<void> {
 
 /** Make an account and log in (the token is kept for the next requests). */
 export async function registerAccount(input: RegisterInput): Promise<User> {
-  const login = await request<Login>('/auth/register', { method: 'POST', body: JSON.stringify(input) }, { anonymous: true })
+  const login = await request<Login>('/auth/register', { method: 'POST', body: JSON.stringify(input) }, { anonymous: true, timeoutMs: LOGIN_TIMEOUT_MS })
   setToken(login.token)
   return login.user
 }
 
 /** Log in with a username or an email. */
 export async function loginAccount(login: string, password: string): Promise<User> {
-  const result = await request<Login>('/auth/login', { method: 'POST', body: JSON.stringify({ login, password }) }, { anonymous: true })
+  const result = await request<Login>('/auth/login', { method: 'POST', body: JSON.stringify({ login, password }) }, { anonymous: true, timeoutMs: LOGIN_TIMEOUT_MS })
   setToken(result.token)
   return result.user
 }

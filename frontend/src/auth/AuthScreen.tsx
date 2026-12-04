@@ -5,6 +5,8 @@ import { track } from '../analytics'
 import type { User } from '../api'
 import Logo from '../Logo'
 import TitleBackdrop from '../TitleBackdrop'
+import WakingNotice from '../WakingNotice'
+import { useWakeState } from '../warmup'
 import { play } from '../game/audio'
 import { LEAVE_MS } from '../game/titleSeen'
 import { MAX_PASSWORD, checkConfirm, checkEmail, checkPassword, checkUsername, passwordStrength } from './validate'
@@ -100,6 +102,7 @@ export default function AuthScreen({ mode: startMode = 'login', notice = null, a
   const [serverErrors, setServerErrors] = useState<Record<string, string>>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const waking = useWakeState() === 'waking'
   const [leaving, setLeaving] = useState(false)
   const firstRef = useRef<HTMLInputElement>(null)
   const doneRef = useRef(onDone)
@@ -227,6 +230,8 @@ export default function AuthScreen({ mode: startMode = 'login', notice = null, a
               {notice}
             </p>
           )}
+
+          <WakingNotice className="au-notice" />
 
           <form onSubmit={(e) => void submit(e)} noValidate aria-label={label}>
             {register ? (
@@ -361,7 +366,7 @@ export default function AuthScreen({ mode: startMode = 'login', notice = null, a
             </div>
 
             <button type="submit" className="au-go" disabled={busy || leaving}>
-              {busy ? 'ONE MOMENT…' : register ? 'CREATE PLAYER' : "LET'S PLAY"}
+              {busy ? (waking ? 'WAKING UP…' : 'ONE MOMENT…') : register ? 'CREATE PLAYER' : "LET'S PLAY"}
             </button>
           </form>
 

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../api'
 import AuthScreen from './AuthScreen'
+import { disableWarmup, resetWarmupForTests, startWarmup, SLOW_AFTER_MS } from '../warmup'
 import { LEAVE_MS } from '../game/titleSeen'
 
 const track = vi.fn()
@@ -432,5 +433,31 @@ describe('after it works', () => {
     await user.click(screen.getByRole('button', { name: "LET'S PLAY" }))
     await waitFor(() => expect(onAuthenticated).toHaveBeenCalled())
     expect(field('Password').value).toBe('')
+  })
+})
+
+describe('while the free server is waking up', () => {
+  afterEach(() => {
+    resetWarmupForTests()
+    disableWarmup(true)
+  })
+
+  it('explains the wait, and the button says what it is doing', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    resetWarmupForTests()
+    disableWarmup(false)
+    vi.stubGlobal('fetch', () => new Promise(() => undefined)) // the server never answers
+    void startWarmup()
+    let finish: (u: typeof USER) => void = () => undefined
+    loginAccount.mockReturnValue(new Promise((resolve) => (finish = resolve)))
+    const { user } = open()
+    await user.type(screen.getByLabelText('Username or email'), 'yuly')
+    await user.type(screen.getByLabelText('Password'), 'correct horse battery')
+    await user.click(screen.getByRole('button', { name: "LET'S PLAY" }))
+    expect(screen.getByRole('button', { name: 'ONE MOMENT…' })).toBeTruthy() // quick: no talk of waking yet
+    await act(() => vi.advanceTimersByTimeAsync(SLOW_AFTER_MS + 200))
+    expect(screen.getByRole('button', { name: 'WAKING UP…' })).toBeTruthy()
+    expect(screen.getByText(/Waking up the servers/)).toBeTruthy()
+    finish(USER)
   })
 })
