@@ -117,13 +117,17 @@ fn database_path(url: &str) -> Result<String, String> {
     Ok(path.to_string())
 }
 
-/// Threads get a 64 MB stack: a JSON document nested 5,000 levels deep (the limit) needs about 8 MB of it.
+/// Threads get a 64 MB stack: a JSON document nested 5,000 levels deep (the limit) needs 8 to 12 MB of it.
+/// Only the pages a thread touches are used, but the address space is reserved, so the number of threads
+/// that can run requests at once is capped (64 x 64 MB = 4 GB of address space at most).
 const THREAD_STACK: usize = 64 << 20;
+const MAX_REQUEST_THREADS: usize = 64;
 
 fn main() {
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(THREAD_STACK)
+        .max_blocking_threads(MAX_REQUEST_THREADS)
         .build()
         .expect("can start the runtime")
         .block_on(run());

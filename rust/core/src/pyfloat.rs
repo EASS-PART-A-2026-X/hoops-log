@@ -100,7 +100,14 @@ pub fn hypot(a: f64, b: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::hypot;
+    use super::{hypot, repr};
+
+    #[test]
+    fn repr_of_non_finite_numbers_is_python_text_not_a_panic() {
+        assert_eq!(repr(f64::NAN), "nan");
+        assert_eq!(repr(f64::INFINITY), "inf");
+        assert_eq!(repr(f64::NEG_INFINITY), "-inf");
+    }
 
     // Values taken from Python 3.14: math.hypot(3, 4) etc. The bigger comparison against
     // Python is the Hypothesis test in rust/equiv.

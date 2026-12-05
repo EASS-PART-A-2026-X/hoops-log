@@ -100,3 +100,27 @@ pub fn echo(v: &hoops_core::pyjson::Value) -> J {
         Value::Object(o) => J::Obj(o.iter().map(|(k, v)| (text(k), echo(v))).collect()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn floats_are_written_like_python() {
+        assert_eq!(J::Float(25.0).text(), "25.0");
+        assert_eq!(J::Float(1e-7).text(), "1e-07");
+        assert_eq!(J::Float(0.1).text(), "0.1");
+    }
+
+    #[test]
+    fn a_value_with_no_json_form_is_null_not_a_panic() {
+        assert_eq!(J::Float(f64::NAN).text(), "null");
+        assert_eq!(J::Float(f64::INFINITY).text(), "null");
+        assert_eq!(J::Float(f64::NEG_INFINITY).text(), "null");
+    }
+
+    #[test]
+    fn strings_escape_only_what_json_requires() {
+        assert_eq!(s("a\"b\\c\n\u{7}é").text(), "\"a\\\"b\\\\c\\n\\u0007é\"");
+    }
+}

@@ -88,7 +88,6 @@ enum Route {
     ChatHistory,
 }
 
-/// The route a path belongs to, the methods it answers, and the `{shot_id}` text if it has one.
 /// A path written so it is safe in a `Location` header: letters, digits and `-._~/` as they are, every other
 /// byte as `%XX` (the request path arrives already decoded).
 fn encode_path(path: &str) -> String {
@@ -103,6 +102,7 @@ fn encode_path(path: &str) -> String {
     out
 }
 
+/// The route a path belongs to, the methods it answers, and the `{shot_id}` text if it has one.
 fn find(path: &str) -> Option<(Route, &'static [&'static str], Option<String>)> {
     let fixed: [(&str, Route, &[&str]); 11] = [
         ("/health", Route::Health, &["GET"]),

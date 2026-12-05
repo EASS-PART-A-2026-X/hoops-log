@@ -42,7 +42,7 @@ struct Scanner<'a> {
 /// Python gives up on very deep nesting with a RecursionError (the server answers 400 for it), but only at
 /// 65,172 levels (CPython 3.14.8 on this machine: `json.loads('[' * n + ']' * n)`). Going that deep takes this
 /// parser about 100 MB of stack, so a 130-byte request could make a thread touch that much memory. The limit
-/// here is lower on purpose: 5,000 levels need about 8 MB, and the server's threads have 64 MB. A difference,
+/// here is lower on purpose: 5,000 levels need between 8 and 12 MB (measured, debug build), and the server's threads have 64 MB. A difference,
 /// documented in the server README: documents nested between 5,001 and 65,172 levels are refused here.
 pub const MAX_DEPTH: usize = 5_000;
 pub const RECURSION: &str = "RecursionError";

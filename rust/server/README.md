@@ -36,12 +36,12 @@ format are copied from the Python backend and checked against it (see `../VERIFI
 | Email addresses | A subset of `pydantic.EmailStr`: ASCII and letter-script addresses, the length and label rules, the special-use names. Not copied: IDNA (`xn--` names stay as typed instead of becoming letters). |
 | Integers in a path or query | Pydantic reads some text starting with 0 and holding a minus (`0-0`, `0-1`) as 0; the Rust server refuses it (400-level 422 `int_parsing`). |
 | Dates as numbers | Fractional timestamps are rounded to the microsecond for positive numbers; tiny negative fractions behave differently. |
-| JSON | UTF-16/32 bodies are not detected (answered 400, Python would decode them). Nesting deeper than 5,000 levels is refused with the same 400 Python gives for a RecursionError, but Python only does that at about 65,000 levels (it depends on the interpreter's stack): the parser needs about 1.5 KB of stack per level, so the limit is lower on purpose. An integer of more than 4,300 digits is that same 400, as in Python. |
+| JSON | UTF-16/32 bodies are not detected (answered 400, Python would decode them). Nesting deeper than 5,000 levels is refused with the same 400 Python gives for a RecursionError, but Python only does that at about 65,000 levels (it depends on the interpreter's stack): the parser needs about 2 KB of stack per level (5,000 levels: 8 to 12 MB), so the limit is lower on purpose; requests run on at most 64 threads with 64 MB stacks each. An integer of more than 4,300 digits is that same 400, as in Python. |
 | Redirect `Location` | Built from the request's `Host` header and always `http://`, with the path re-encoded; not compared with Starlette's exact form. |
 | Database guard | Refuses any file named `app.db` (any capitals), `file:` addresses, and a link that leads to such a file; it cannot tell a hard link or a copy under another name. |
 | Logging | No access log; the "wrong CLIENT_IP_HEADER" warning of the Python backend is not printed. |
 | Large bodies | A body over 4 MiB is refused with 413 `{"detail":"Request body too large"}`; the Python backend sets no limit of its own. |
-| Rate limiter | Ported with the same 10,000-key memory limit: a caller who makes thousands of different keys can push another caller's counter out (the same trade-off as the Python backend). |
+| Rate limiter | Ported with the same 10,000-key memory limit: a caller who makes thousands of different keys can push another caller's counter out (the same trade-off as the Python backend). After a login clears a counter and the same key is used again, that key sits twice in the eviction order, so a full table may forget it a little earlier than "oldest first" (a small difference from Python). |
 | Hash cost | The same scrypt parameters; the server runs hashing on a blocking thread. |
 
 ## Tests
