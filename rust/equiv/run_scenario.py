@@ -61,6 +61,16 @@ def mask(value, fields):
     return value
 
 
+def loosen_422(result: dict) -> dict:
+    """For a 422, keep only each error's type and location: the wording of the message (and the echo of
+    the input) is allowed to differ between implementations, the kind of error and where it is are not."""
+    body = result.get("body")
+    if result.get("status") == 422 and isinstance(body, dict) and isinstance(body.get("detail"), list):
+        detail = [{"type": e.get("type"), "loc": e.get("loc")} for e in body["detail"] if isinstance(e, dict)]
+        return {**result, "body": {"detail": detail}}
+    return result
+
+
 def run(send, scenario: dict, strict: bool = True) -> list[dict]:
     tokens: dict[str, str] = {}
     results = []
@@ -129,6 +139,9 @@ def main() -> int:
         print(f"wrote {golden} ({len(results)} steps)")
         return 0
     expected = json.loads(golden.read_text())
+    if mode == "url":  # another implementation: compare the kind and place of validation errors, not their wording
+        expected = [loosen_422(e) for e in expected]
+        results = [loosen_422(r) for r in results]
     bad = [(e, r) for e, r in zip(expected, results, strict=True) if e != r]
     for e, r in bad:
         print(f"DIFF at '{e['name']}':\n  expected {json.dumps(e)[:300]}\n  got      {json.dumps(r)[:300]}")

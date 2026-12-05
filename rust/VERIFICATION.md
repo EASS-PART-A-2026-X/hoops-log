@@ -91,3 +91,47 @@ checksum checked) with its Python 0.0.3 and Rust 0.0.1 harnesses; `rust/equiv/se
   endpoints are only requested for their error answers; rate-limit behaviour is not fuzzed (limits are raised).
 - The two decoders (Python `py/decode.py`, Rust `fuzz-targets/src/lib.rs`) must stay identical; a mismatch would show
   up as a false difference, not as a missed one.
+
+## Phase 3: the Rust server (`hoops_server`) against the Python backend
+
+Server, settings, safety rules and the list of known differences: `rust/server/README.md`. Gate:
+`rust/equiv/run_server_gate.sh` (build, Rust tests, demo-data check, the golden scenario against the Rust server,
+then random conversations Python against Rust). Pieces that were first made and tested in the pure `hoops_core`
+crate, each against the real Python library with Hypothesis (`rust/equiv/tests/`):
+
+| Claim | Evidence | Level |
+|---|---|---|
+| `pyjson` reads JSON exactly as `json.loads`: same value, or the same error message and character position (including `NaN`, lone surrogates, repeated keys, big integers, Python 3.14's trailing-comma errors) | `test_pyjson_equiv.py`: valid, broken and random JSON-looking text; the scanner was ported from the CPython 3.14 source (`_json.c`) after a first version from memory failed | evidence (sampled) |
+| Float, bool, date, integer-in-text and note checks give the same value or the same pydantic error type as the real models | `test_validate_equiv.py`: 8 properties, JSON documents plus number-like, bool-like and date-like text | evidence (sampled), with the exceptions below |
+| Email check is a subset of `EmailStr` | same file, email-like text | evidence (sampled), documented subset |
+| `repr` of a float is Python's `repr` (so `json.dumps`) | same file | evidence (sampled) |
+| The Rust server answers the golden scenario like the Python backend | 49 of 49 steps (validation errors compared by type and location) | evidence (49 requests) |
+| Random conversations give the same answers on both servers | 400 conversations, **16,400 steps, 0 differences** (seed 11, 18 minutes); 40 conversations earlier; the chat routes are left out | evidence (sampled) |
+| Demo shots equal the Python generator's | `make_demo_data.py --check` (the Rust side serves the 150 shots as fixed data) | exact for the fixed seed |
+
+### Planted bugs in the Rust server (2026-12-05)
+
+Anyone can read anyone's shot: found in the first conversation. The word `yes` no longer means true: found in the 23rd
+conversation (the fuzzer needs to draw that word). The JSON `null` body, found by the very first Python-against-Rust
+run, was a real difference (FastAPI treats it as a missing body) and is fixed.
+
+### What the work found
+
+1. **Correction to phase 1.** The username rule was checked against Python's `str.strip()`, but the API strips with
+   pydantic's `str_strip_whitespace`, which does not remove U+001C..U+001F (and Rust's trim differs from Python's
+   there too). The phase 1 claim is true for `str.strip()`, not for the real request path. The server uses
+   `validate::pydantic_strip`; the note rule test now compares with the real model.
+2. Pydantic reads booleans and dates in ways the docs do not say (a float `2.0` is `bool_parsing`, `0.5` is
+   `bool_type`; `"2026-01-01_00:00"` is a date; numbers above 20 billion are milliseconds; underscores inside number
+   strings). All of it was found by probing and then checked by Hypothesis.
+3. FastAPI reads a body before it checks the login, treats JSON `null` as no body, and answers 204 with the
+   content type of JSON; all copied.
+
+### Limits
+
+- Not copied (listed in `rust/server/README.md`): chat and the AI helper, PostgreSQL, `/docs`, IDNA email domains,
+  fractional negative timestamps, one integer quirk (`0-0`), UTF-16 JSON, the exact nesting depth.
+- Rate limits were raised for the fuzz runs; the limiter code is a port but its timing is not compared.
+- The conversations are random and about half of the steps stop at login (401); passwords are hashed with the
+  real parameters, which is why a long run takes minutes.
+- Comparison is by status, content type, `Retry-After` and body; response headers other than those are not compared.

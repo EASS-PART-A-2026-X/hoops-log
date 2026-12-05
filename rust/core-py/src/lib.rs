@@ -4,7 +4,7 @@
 //! Text goes in as a list of code points (`[ord(c) for c in s]`) so that lone surrogates,
 //! which a Rust string cannot hold, still arrive intact.
 
-use hoops_core::{court, names, text};
+use hoops_core::{court, email, names, pyfloat, pyjson, text, validate};
 use pyo3::prelude::*;
 
 #[pyfunction]
@@ -63,12 +63,102 @@ fn is_common_password(cps: Vec<u32>) -> bool {
     names::is_common_password(&cps)
 }
 
+/// ("ok", canonical text, 0) or ("err", message, position), for `json.loads` of a text.
+#[pyfunction]
+fn json_loads(cps: Vec<u32>) -> (&'static str, String, usize) {
+    match pyjson::parse(&cps) {
+        Ok(v) => ("ok", pyjson::canonical(&v), 0),
+        Err(e) => ("err", e.msg, e.pos),
+    }
+}
+
+/// The text a body of bytes decodes to (UTF-8, surrogatepass), or None when it cannot be decoded.
+#[pyfunction]
+fn json_decode_utf8(data: Vec<u8>) -> Option<Vec<u32>> {
+    pyjson::decode_utf8(&data).ok()
+}
+
+fn parsed(cps: &[u32]) -> Option<pyjson::Value> {
+    pyjson::parse(cps).ok()
+}
+
+fn verdict<T>(r: validate::Verdict<T>, show: impl Fn(T) -> String) -> (bool, String) {
+    match r {
+        Ok(v) => (true, show(v)),
+        Err(t) => (false, t.to_string()),
+    }
+}
+
+/// (ok?, bits as hex | error type) for the float check of the JSON value in `cps`.
+#[pyfunction]
+fn validate_float(cps: Vec<u32>) -> (bool, String) {
+    let v = parsed(&cps).expect("valid json");
+    verdict(validate::float_lax(&v), |f| if f.is_nan() { "nan".into() } else { format!("{:016x}", f.to_bits()) })
+}
+
+#[pyfunction]
+fn validate_float_bounded(cps: Vec<u32>, lo: f64, hi: f64) -> (bool, String) {
+    let v = parsed(&cps).expect("valid json");
+    verdict(validate::float_lax(&v).and_then(|f| validate::bounded(f, lo, hi)), |f| format!("{:016x}", f.to_bits()))
+}
+
+#[pyfunction]
+fn validate_bool(cps: Vec<u32>) -> (bool, String) {
+    let v = parsed(&cps).expect("valid json");
+    verdict(validate::bool_lax(&v), |b| b.to_string())
+}
+
+#[pyfunction]
+fn validate_date(cps: Vec<u32>) -> (bool, String) {
+    let v = parsed(&cps).expect("valid json");
+    verdict(validate::date_lax(&v), |d| d.iso())
+}
+
+/// A shot note: strip, max 200 characters, then the text rule.
+#[pyfunction]
+fn validate_note(cps: Vec<u32>) -> (bool, String) {
+    let v = parsed(&cps).expect("valid json");
+    let r = validate::str_stripped(&v).and_then(|s| {
+        validate::max_len(&s, 200)?;
+        validate::printable(&s)?;
+        Ok(s)
+    });
+    verdict(r, |s| s.iter().map(|c| format!("{c:x}")).collect::<Vec<_>>().join("."))
+}
+
+#[pyfunction]
+fn float_repr(f: f64) -> String {
+    pyfloat::repr(f)
+}
+
+/// (ok?, number as text | error type): an integer from path/query text with `ge`/`le` limits.
+#[pyfunction]
+fn validate_int_text(text: String, lo: i64, hi: i64) -> (bool, String) {
+    verdict(validate::int_from_str(&text).and_then(|n| validate::int_bounded(n, lo as i128, hi as i128)), |n| n.to_string())
+}
+
+/// The normalized address, or None.
+#[pyfunction]
+fn validate_email(text: String) -> Option<String> {
+    email::validate_email(&text)
+}
+
 #[pymodule]
 fn hoops_core_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(zone_of, m)?)?;
     m.add_function(wrap_pyfunction!(shot_type_of, m)?)?;
     m.add_function(wrap_pyfunction!(is_three, m)?)?;
     m.add_function(wrap_pyfunction!(py_hypot, m)?)?;
+    m.add_function(wrap_pyfunction!(json_loads, m)?)?;
+    m.add_function(wrap_pyfunction!(float_repr, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_int_text, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_email, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_float, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_float_bounded, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_bool, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_date, m)?)?;
+    m.add_function(wrap_pyfunction!(validate_note, m)?)?;
+    m.add_function(wrap_pyfunction!(json_decode_utf8, m)?)?;
     m.add_function(wrap_pyfunction!(corner_length, m)?)?;
     m.add_function(wrap_pyfunction!(printable_text, m)?)?;
     m.add_function(wrap_pyfunction!(py_strip, m)?)?;

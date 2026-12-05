@@ -1,6 +1,6 @@
 # Rust port with cross-language equivalence checks: plan
 
-Status: phases 0, 1 and 2 done (results at the end of this file and in VERIFICATION.md); phases 3-8 not started. Nothing outside `rust/` changes. The Python backend, AI service and
+Status: phases 0, 1 and 2 done, phase 3 first slice done (server for health, accounts, shots, chart, demo; chat and PostgreSQL not yet), (results at the end of this file and in VERIFICATION.md); phases 4-8 not started. Nothing outside `rust/` changes. The Python backend, AI service and
 TypeScript frontend stay as they are and stay the **reference**.
 
 ## Question
@@ -166,3 +166,13 @@ differences on the real code (about 200,000 function executions; 16,400 HTTP ste
 planted bugs found; limits and the problems met along the way are in VERIFICATION.md. The Rust server does not
 exist yet, so the HTTP fuzzer's real job (Python against Rust) starts in phase 3, where it is the gate for each
 endpoint group; the raised rate limits and a way to start the Rust server on a temporary database will be needed there.
+
+## Phase 3 result, first slice (2026-12-05)
+
+`rust/server` (`hoops_server`: its own routing and JSON reading so FastAPI's edge cases can be copied; SQLite via
+rusqlite; scrypt and SHA-256 tokens in the Python backend's formats) plus, in `hoops_core`, `pyjson`, `validate`,
+`email` and `pyfloat::repr`, each tested against the Python library. Gate: `rust/equiv/run_server_gate.sh`.
+Results: golden scenario 49/49, 400 random conversations (16,400 steps) with 0 differences, planted bugs found.
+Not in this slice: the chat/AI endpoints, PostgreSQL, the API docs pages. The linker setup now also compiles C
+(SQLite) through Zig: the `zigcc` wrapper translates Rust's target name. See `rust/server/README.md` for every
+known difference.

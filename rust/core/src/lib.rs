@@ -6,6 +6,9 @@
 //! those as an input to reject, so the port has to be able to see them.
 
 pub mod court;
+pub mod email;
 pub mod names;
 pub mod pyfloat;
+pub mod pyjson;
 pub mod text;
+pub mod validate;
