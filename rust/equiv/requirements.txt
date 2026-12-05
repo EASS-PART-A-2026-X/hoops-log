@@ -5,3 +5,5 @@ maturin>=1.7,<2
 # what the backend modules import, so `app.court`, `app.models`, `app.users` load
 sqlmodel>=0.0.48
 pydantic[email]>=2
+crossfuzz==0.0.3
+httpx>=0.28,<1

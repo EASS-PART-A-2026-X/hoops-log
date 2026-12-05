@@ -1,6 +1,6 @@
 # Rust port with cross-language equivalence checks: plan
 
-Status: phases 0 and 1 done (results at the end of this file and in VERIFICATION.md); phases 2-8 not started. Nothing outside `rust/` changes. The Python backend, AI service and
+Status: phases 0, 1 and 2 done (results at the end of this file and in VERIFICATION.md); phases 3-8 not started. Nothing outside `rust/` changes. The Python backend, AI service and
 TypeScript frontend stay as they are and stay the **reference**.
 
 ## Question
@@ -156,3 +156,13 @@ Gate: green (Rust tests; 10 properties x 20,000 draws, about 5 minutes). Two rea
 (hypot in the last bit; Unicode 18 vs 16 tables) and two bugs were planted to prove the tests can fail; one of them
 exposed a weak generator, now fixed. Details in VERIFICATION.md. Left for later phases: chart numbers (with the
 chart endpoint), hashing, dates.
+
+## Phase 2 result (2026-12-05)
+
+Built: Crossfuzz (prebuilt release binary in `~/.local/bin`) with three function targets (`court`, `hypot`, `text`;
+Python twin in `rust/equiv/fuzz/py/`, Rust in `rust/fuzz-targets/`), seeds, configs and `run_real.sh`; and
+`rust/equiv/seqfuzz.py`, a differential request-sequence fuzzer that takes any two server addresses. Results: 0
+differences on the real code (about 200,000 function executions; 16,400 HTTP steps Python against Python); four
+planted bugs found; limits and the problems met along the way are in VERIFICATION.md. The Rust server does not
+exist yet, so the HTTP fuzzer's real job (Python against Rust) starts in phase 3, where it is the gate for each
+endpoint group; the raised rate limits and a way to start the Rust server on a temporary database will be needed there.
