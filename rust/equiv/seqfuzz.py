@@ -27,7 +27,7 @@ from urllib.parse import urlparse
 import httpx
 
 sys.path.insert(0, str(Path(__file__).parent))
-from run_scenario import mask, run  # noqa: E402
+from run_scenario import loosen_422, mask, run  # noqa: E402
 
 HERE = Path(__file__).parent
 BACKEND = HERE.parent.parent / "backend"
@@ -71,7 +71,10 @@ def shot_body(rng, full):
     return body
 
 
-def sequence(rng, index, length):
+CHAT_PATHS = ["/chat", "/chat/status", "/chat/history"]
+
+
+def sequence(rng, index, length, skip_chat=False):
     steps, users, registered = [], [], []
     # every conversation starts with a valid sign-up: without a login most steps would stop at 401
     first = f"fz{index}_{rng.randrange(10**6)}"
@@ -126,16 +129,19 @@ def sequence(rng, index, length):
         elif r < 0.86:
             step |= {"method": "DELETE", "path": f"/shots/{sid()}", **auth()}
         elif r < 0.91:
-            step |= {"method": "GET", "path": pick(rng, ["/chart.svg", "/chart.svg?player=ana", "/chart.svg?player=%E2%82%AA"]), **auth()}
+            step |= {"method": "GET", "path": pick(rng, ["/chart.svg", "/chart.svg?player=ana", "/chart.svg?player=%E2%82%AA", "/shots/?limit=5", "/shots?limit=0", "/shots?offset=-1&limit=3", "/shots?limit=1_0", "/shots?limit=%205%20", "/health/", "/auth/me/"]), **auth()}
         elif r < 0.93:
             step |= {"method": "GET", "path": "/demo/shots", "mask": ["game_date"], **auth()}
         elif r < 0.95:
             step |= {"method": "GET", "path": "/health"}
         elif r < 0.98:
-            step |= {"method": "POST", "path": "/shots", "raw": pick(rng, ["{not json", "[]", "null", '{"x": NaN, "y": 1, "made": true}', '"str"', ""]),
+            step |= {"method": "POST", "path": "/shots", "raw": pick(rng, ["{not json", "[]", "null", '{"x": NaN, "y": 1, "made": true}', '"str"', "",
+                                      '{"x": 1, "x": 2, "y": 3, "made": true}', '{"x": 1, "y": 1, "made": true, "made": "maybe"}',
+                                      '{"x": ' + "9" * 4301 + ', "y": 1, "made": true}', '{"x": ' + "9" * 4300 + ', "y": 1, "made": true}',
+                                      '{"x": 1.5e999, "y": -1e999, "made": true}', '[' * 950 + ']' * 950]),
                      "content_type": pick(rng, ["application/json", "text/plain"]), **auth()}
         else:
-            step |= {"method": pick(rng, ["PUT", "GET", "DELETE", "POST"]), "path": pick(rng, ["/nope", "/shots/", "/auth", "/chat", "/chat/status", "/chat/history"]), **auth()}
+            step |= {"method": pick(rng, ["PUT", "GET", "DELETE", "POST"]), "path": pick(rng, [p for p in ["/nope", "/shots/", "/auth", *CHAT_PATHS] if not (skip_chat and p in CHAT_PATHS)]), **auth()}
         steps.append(step)
     return {"masked_fields": sorted(MASKED), "placeholders": ["shot"], "steps": steps}
 
@@ -193,11 +199,45 @@ def spawn(port, mutant):
     raise SystemExit(f"server on {port} did not start; its log ({log_path}) ends:\n{log_path.read_text()[-600:]}")
 
 
+RUST_BIN = HERE.parent / "target" / "debug" / "hoops_server"
+
+
+def spawn_rust(port):
+    if not RUST_BIN.exists():
+        raise SystemExit(f"{RUST_BIN} is missing: build it first (cargo build -p hoops_server)")
+    sources = [*(HERE.parent / "server" / "src").rglob("*"), *(HERE.parent / "core" / "src").rglob("*.rs")]
+    newest = max((p.stat().st_mtime for p in sources if p.is_file()), default=0)
+    if newest > RUST_BIN.stat().st_mtime:
+        raise SystemExit("the Rust sources are newer than target/debug/hoops_server: run `cargo build -p hoops_server` first, so the fuzzer does not test an old binary")
+    if not port_is_free(port):
+        raise SystemExit(f"port {port} is already in use (an old fuzz server?): stop it first")
+    tmp = tempfile.mkdtemp(prefix=f"seqfuzz-rust-{port}-")
+    env = {**os.environ, "DATABASE_URL": f"sqlite:///{tmp}/fuzz.db", "LOGIN_ATTEMPTS": "1000000",
+           "LOGIN_FAILURES": "1000000", "REGISTER_ATTEMPTS": "1000000"}
+    log_path = Path(tmp) / "server.log"
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen([str(RUST_BIN), "--port", str(port)], env=env, stdout=log, stderr=log, start_new_session=True)
+    for _ in range(100):
+        if proc.poll() is not None:
+            break
+        try:
+            if httpx.get(f"http://127.0.0.1:{port}/health", timeout=2).status_code == 200:
+                return proc
+        except httpx.HTTPError:
+            pass
+        time.sleep(0.2)
+    stop(proc)
+    raise SystemExit(f"rust server on {port} did not start; its log ({log_path}) ends:\n{log_path.read_text()[-600:]}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--a")
     ap.add_argument("--b")
     ap.add_argument("--spawn-python-pair", action="store_true")
+    ap.add_argument("--spawn-python-vs-rust", action="store_true", help="A = Python backend, B = the Rust server (both throwaway)")
+    ap.add_argument("--loose-422", action="store_true", help="compare validation errors by type and location only (default for Python vs Rust)")
+    ap.add_argument("--skip-chat", action="store_true", help="leave the chat routes out (the Rust port has no AI helper yet; default for Python vs Rust)")
     ap.add_argument("--mutant", help="make server B differ on purpose (see seqfuzz_mutants.py)")
     ap.add_argument("--sequences", type=int, default=50)
     ap.add_argument("--length", type=int, default=40)
@@ -207,13 +247,24 @@ def main() -> int:
 
     if args.mutant and not args.spawn_python_pair:
         raise SystemExit("--mutant only applies to the server that --spawn-python-pair starts")
-    if not args.spawn_python_pair and not (args.a and args.b):
-        raise SystemExit("give --a and --b (two server addresses) or --spawn-python-pair")
+    if not (args.spawn_python_pair or args.spawn_python_vs_rust) and not (args.a and args.b):
+        raise SystemExit("give --a and --b (two server addresses), --spawn-python-pair or --spawn-python-vs-rust")
+    if args.spawn_python_vs_rust:
+        args.loose_422 = args.skip_chat = True
     procs = []
     if args.spawn_python_pair:
         try:
             procs.append(spawn(8021, None))
             procs.append(spawn(8022, args.mutant))
+        except BaseException:
+            for p in procs:
+                stop(p)
+            raise
+        args.a, args.b = "http://127.0.0.1:8021", "http://127.0.0.1:8022"
+    if args.spawn_python_vs_rust:
+        try:
+            procs.append(spawn(8021, None))
+            procs.append(spawn_rust(8022))
         except BaseException:
             for p in procs:
                 stop(p)
@@ -229,8 +280,10 @@ def main() -> int:
     hist = Counter()
     try:
         for i in range(args.sequences):
-            scenario = sequence(rng, i, args.length)
+            scenario = sequence(rng, i, args.length, args.skip_chat)
             ra, rb = run(send_a, scenario, strict=False), run(send_b, scenario, strict=False)
+            if args.loose_422:
+                ra, rb = [loosen_422(r) for r in ra], [loosen_422(r) for r in rb]
             steps_run += len(ra)
             hist.update((st["method"], r["status"]) for st, r in zip(scenario["steps"], ra, strict=True))
             bad = [(s, a, b) for s, a, b in zip(scenario["steps"], ra, rb, strict=True) if a != b]

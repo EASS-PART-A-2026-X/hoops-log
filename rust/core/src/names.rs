@@ -43,7 +43,13 @@ pub fn username_key(code_points: &[u32]) -> Vec<u32> {
     casefold(&nfkc)
 }
 
-/// The username rule: strip, then 3 to 30 characters of letters, digits, `_`, `.`, `-`
+/// The username rule on an ALREADY stripped name (the API strips with `validate::pydantic_strip`):
+pub fn valid_username_stripped(stripped: &[u32]) -> bool {
+    (3..=30).contains(&stripped.len())
+        && stripped.iter().all(|&c| char::from_u32(c).is_some_and(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')))
+}
+
+/// The username rule with Python's own `strip()` (what the phase 1 twin did): strip, then 3 to 30 characters of letters, digits, `_`, `.`, `-`
 /// (ASCII only). Returns the stripped name, or None when the rule refuses it.
 pub fn valid_username(code_points: &[u32]) -> Option<Vec<u32>> {
     let stripped = py_strip(code_points);

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["core", "core-py", "fuzz-targets"]
+members = ["core", "core-py", "fuzz-targets", "server"]
 # fuzz-targets are built on purpose with coverage flags (see equiv/fuzz); a plain build/test skips them
 default-members = ["core", "core-py"]
 

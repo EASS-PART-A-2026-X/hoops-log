@@ -1,0 +1,10 @@
+#!/bin/sh
+# Start the Rust server on a throwaway database and a port (default 8031), with the rate limits raised
+# like the fuzz servers. Prints the PID (stop it with `kill <pid>`). Usage: run_rust_server.sh [port]
+# Never port 8000, never the Python backend's database.
+PORT=${1:-8031}
+DIR=$(mktemp -d /tmp/hoops-rust-XXXXXX)
+cd "$(dirname "$0")/.." || exit 1
+DATABASE_URL="sqlite:///$DIR/rust.db" LOGIN_ATTEMPTS=1000000 LOGIN_FAILURES=1000000 REGISTER_ATTEMPTS=1000000 \
+  setsid nohup target/debug/hoops_server --port "$PORT" > "$DIR/server.log" 2>&1 &
+echo $!
