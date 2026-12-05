@@ -62,6 +62,10 @@ pub fn token_hash(token: &str) -> String {
 // --- rate limits -------------------------------------------------------------------------------
 
 /// At most `limit` hits per key in any `window` seconds (a sliding window), kept in memory.
+///
+/// Like the Python backend's limiter it remembers at most `MAX_KEYS` keys: when full, idle keys go
+/// first and then the oldest. So a caller who makes thousands of different keys can push another
+/// caller's counter out (the same behaviour, and the same trade-off, as the Python version).
 pub struct RateLimiter {
     limit: usize,
     window: f64,
@@ -81,8 +85,8 @@ impl RateLimiter {
         self.start.elapsed().as_secs_f64()
     }
 
-    fn trim(&mut self, key: &str) {
-        let cutoff = self.now() - self.window;
+    fn trim(&mut self, key: &str, now: f64) {
+        let cutoff = now - self.window;
         if let Some(q) = self.hits.get_mut(key) {
             while q.front().is_some_and(|t| *t <= cutoff) {
                 q.pop_front();
@@ -92,27 +96,34 @@ impl RateLimiter {
 
     /// Seconds to wait if `key` is over the limit, else None. Records nothing.
     pub fn retry_after(&mut self, key: &str) -> Option<u64> {
-        self.trim(key);
+        self.retry_after_at(key, self.now())
+    }
+
+    fn retry_after_at(&mut self, key: &str, now: f64) -> Option<u64> {
+        self.trim(key, now);
         let q = self.hits.get(key)?;
         if q.len() < self.limit {
             return None;
         }
         let first = *q.front()?;
-        Some(((first + self.window - self.now()) as i64 + 1).max(1) as u64)
+        Some(((first + self.window - now) as i64 + 1).max(1) as u64)
     }
 
     /// Count one attempt; the seconds to wait when it is over the limit.
     pub fn hit(&mut self, key: &str) -> Option<u64> {
-        if let Some(wait) = self.retry_after(key) {
+        self.hit_at(key, self.now())
+    }
+
+    fn hit_at(&mut self, key: &str, now: f64) -> Option<u64> {
+        if let Some(wait) = self.retry_after_at(key, now) {
             return Some(wait);
         }
         if self.limit == 0 {
             return Some(1);
         }
         if self.hits.len() >= MAX_KEYS {
-            self.forget_old_keys();
+            self.forget_old_keys(now);
         }
-        let now = self.now();
         if !self.hits.contains_key(key) {
             self.order.push_back(key.to_string());
         }
@@ -121,19 +132,22 @@ impl RateLimiter {
     }
 
     pub fn clear(&mut self, key: &str) {
-        self.hits.remove(key);
-        self.order.retain(|k| k != key);
+        if self.hits.remove(key).is_some() {
+            self.order.retain(|k| k != key);
+        }
     }
 
-    fn forget_old_keys(&mut self) {
-        let keys: Vec<String> = self.hits.keys().cloned().collect();
-        for key in keys {
-            self.trim(&key);
-            if self.hits.get(&key).is_some_and(|q| q.is_empty()) {
-                self.hits.remove(&key);
-                self.order.retain(|k| *k != key);
+    /// Drop keys with no recent hits, then the oldest keys while the table is still full.
+    /// One pass over the keys and one over the order list.
+    fn forget_old_keys(&mut self, now: f64) {
+        let cutoff = now - self.window;
+        self.hits.retain(|_, q| {
+            while q.front().is_some_and(|t| *t <= cutoff) {
+                q.pop_front();
             }
-        }
+            !q.is_empty()
+        });
+        self.order.retain(|k| self.hits.contains_key(k));
         while self.hits.len() >= MAX_KEYS {
             match self.order.pop_front() {
                 Some(oldest) => {
@@ -161,5 +175,84 @@ pub fn normalise_ip(value: &str) -> Option<String> {
             let seg = a.segments();
             Some(format!("{:x}:{:x}:{:x}:{:x}::/64", seg[0], seg[1], seg[2], seg[3]))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn allows_the_limit_then_says_how_long_to_wait() {
+        let mut l = RateLimiter::new(3, 60.0);
+        for t in [0.0, 1.0, 2.0] {
+            assert_eq!(l.hit_at("a", t), None);
+        }
+        // the oldest hit (t=0) leaves the window at t=60
+        assert_eq!(l.hit_at("a", 10.0), Some(51));
+        assert_eq!(l.retry_after_at("a", 10.0), Some(51));
+        // another key is not affected
+        assert_eq!(l.hit_at("b", 10.0), None);
+    }
+
+    #[test]
+    fn the_window_slides() {
+        let mut l = RateLimiter::new(2, 10.0);
+        assert_eq!(l.hit_at("a", 0.0), None);
+        assert_eq!(l.hit_at("a", 5.0), None);
+        assert!(l.hit_at("a", 9.0).is_some());
+        assert_eq!(l.hit_at("a", 10.5), None); // the hit at 0.0 is outside the last 10 seconds
+        assert!(l.hit_at("a", 11.0).is_some());
+    }
+
+    #[test]
+    fn clear_forgets_a_key() {
+        let mut l = RateLimiter::new(1, 60.0);
+        assert_eq!(l.hit_at("a", 0.0), None);
+        assert!(l.hit_at("a", 1.0).is_some());
+        l.clear("a");
+        assert_eq!(l.hit_at("a", 2.0), None);
+    }
+
+    #[test]
+    fn a_limit_of_zero_always_refuses() {
+        assert!(RateLimiter::new(0, 60.0).hit_at("a", 0.0).is_some());
+    }
+
+    #[test]
+    fn a_full_table_forgets_idle_keys_first_then_the_oldest() {
+        let mut l = RateLimiter::new(5, 10.0);
+        for i in 0..MAX_KEYS {
+            assert_eq!(l.hit_at(&format!("k{i}"), 0.0), None);
+        }
+        assert_eq!(l.hits.len(), MAX_KEYS);
+        // all of them are idle by t=100: a new key clears the table
+        assert_eq!(l.hit_at("new", 100.0), None);
+        assert_eq!(l.hits.len(), 1);
+        // none idle: the oldest key is the one that goes
+        let mut l = RateLimiter::new(5, 1000.0);
+        for i in 0..MAX_KEYS {
+            l.hit_at(&format!("k{i}"), i as f64 * 0.001);
+        }
+        l.hit_at("new", 20.0);
+        assert!(!l.hits.contains_key("k0") && l.hits.contains_key("new") && l.hits.len() == MAX_KEYS);
+    }
+
+    #[test]
+    fn addresses_are_normalised() {
+        assert_eq!(normalise_ip("1.2.3.4").as_deref(), Some("1.2.3.4"));
+        assert_eq!(normalise_ip("::ffff:1.2.3.4").as_deref(), Some("1.2.3.4"));
+        assert_eq!(normalise_ip("2001:db8:0:1:2:3:4:5"), normalise_ip("2001:db8:0:1:ffff::1"));
+        assert_eq!(normalise_ip("fe80::1%eth0"), None);
+        assert_eq!(normalise_ip("not an address"), None);
+    }
+
+    #[test]
+    fn a_hash_verifies_and_a_broken_one_is_just_false() {
+        let h = hash_password("correct horse battery");
+        assert!(verify_password("correct horse battery", &h));
+        assert!(!verify_password("wrong", &h));
+        assert!(!verify_password("x", "scrypt$nonsense"));
+        assert!(!verify_password("x", ""));
     }
 }

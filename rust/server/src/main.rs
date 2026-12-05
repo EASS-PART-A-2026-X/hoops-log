@@ -22,13 +22,14 @@ use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::response::Response;
 
+/// `%41` becomes `A` (and `+` a space, in a query). Bad escapes stay as typed; bytes that are not UTF-8 become U+FFFD.
 fn percent_decode(text: &str, plus_is_space: bool) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
-            b'%' if i + 2 < bytes.len() + 0 && bytes.get(i + 1).zip(bytes.get(i + 2)).is_some_and(|(a, b)| a.is_ascii_hexdigit() && b.is_ascii_hexdigit()) => {
+            b'%' if bytes.get(i + 1).zip(bytes.get(i + 2)).is_some_and(|(a, b)| a.is_ascii_hexdigit() && b.is_ascii_hexdigit()) => {
                 out.push(u8::from_str_radix(&text[i + 1..i + 3], 16).unwrap());
                 i += 3;
             }
@@ -59,19 +60,32 @@ async fn entry(State(app): State<Arc<app::App>>, ConnectInfo(peer): ConnectInfo<
     let (parts, body) = request.into_parts();
     let bytes = match axum::body::to_bytes(body, 4 * 1024 * 1024).await {
         Ok(b) => b.to_vec(),
-        Err(_) => return Response::builder().status(StatusCode::PAYLOAD_TOO_LARGE).body(Body::empty()).unwrap(),
+        Err(_) => {
+            return Response::builder()
+                .status(StatusCode::PAYLOAD_TOO_LARGE)
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"detail":"Request body too large"}"#))
+                .unwrap();
+        }
     };
     let headers: HashMap<String, String> = parts.headers.iter().filter_map(|(k, v)| v.to_str().ok().map(|v| (k.as_str().to_lowercase(), v.to_string()))).collect();
     let req = app::Req {
         method: parts.method.to_string(),
         path: percent_decode(parts.uri.path(), false),
+        raw_query: parts.uri.query().unwrap_or("").to_string(),
         query: parts.uri.query().map(parse_query).unwrap_or_default(),
         headers,
         body: bytes,
         peer: Some(peer.ip().to_string()),
     };
     // hashing a password takes about a tenth of a second: keep it off the async threads
-    let resp = tokio::task::spawn_blocking(move || app::handle(&app, &req)).await.expect("handler did not panic");
+    let resp = match tokio::task::spawn_blocking(move || app::handle(&app, &req)).await {
+        Ok(resp) => resp,
+        Err(e) => {
+            eprintln!("a handler failed: {e}");
+            errors::Resp { status: 500, headers: vec![], content_type: Some("text/plain; charset=utf-8"), body: b"Internal Server Error".to_vec() }
+        }
+    };
     let mut builder = Response::builder().status(resp.status);
     if let Some(ct) = resp.content_type {
         builder = builder.header("content-type", ct);
@@ -84,18 +98,23 @@ async fn entry(State(app): State<Arc<app::App>>, ConnectInfo(peer): ConnectInfo<
     builder.body(Body::from(resp.body)).unwrap()
 }
 
+/// The file a `DATABASE_URL` names, or ":memory:". Written like SQLAlchemy's SQLite addresses:
+/// `sqlite://` and `sqlite:///` are in memory, `sqlite:///dir/x.db` is a relative file, `sqlite:////abs/x.db` an
+/// absolute one. Refuses any file named `app.db`: that is the Python backend's own database name, and this
+/// server must never open it (its default is `./data/rust-app.db`).
 fn database_path(url: &str) -> Result<String, String> {
-    let rest = url.strip_prefix("sqlite://").ok_or("DATABASE_URL must start with sqlite:// (the Rust server supports SQLite only for now)")?;
-    let path = match rest.strip_prefix('/') {
-        Some("") | None if rest.is_empty() => return Ok(":memory:".into()),
-        Some(p) => p.to_string(), // sqlite:///relative.db -> relative.db ; sqlite:////abs.db -> /abs.db
-        None => rest.to_string(),
-    };
-    let normalized = path.replace('\\', "/");
-    if normalized.ends_with("data/app.db") || normalized == "app.db" {
-        return Err(format!("refusing '{path}': that is the Python backend's own database file. Use another name (default: ./data/rust-app.db)."));
+    let rest = url
+        .strip_prefix("sqlite://")
+        .ok_or("DATABASE_URL must start with sqlite:// (the Rust server supports SQLite only for now)")?;
+    let path = rest.strip_prefix('/').unwrap_or(rest);
+    if path.is_empty() || path == ":memory:" {
+        return Ok(":memory:".into());
     }
-    Ok(path)
+    let file_name = path.replace('\\', "/").rsplit('/').next().unwrap_or("").to_string();
+    if file_name == "app.db" {
+        return Err(format!("refusing '{path}': a file named app.db is the Python backend's database. Use another name (default: ./data/rust-app.db)."));
+    }
+    Ok(path.to_string())
 }
 
 #[tokio::main]
@@ -134,4 +153,44 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(addr).await.expect("can bind the port");
     println!("hoops-server listening on http://{addr} (database: {path})");
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percent_decoding() {
+        assert_eq!(percent_decode("/shots/%31", false), "/shots/1");
+        assert_eq!(percent_decode("a+b", false), "a+b");
+        assert_eq!(percent_decode("a+b%20c", true), "a b c");
+        assert_eq!(percent_decode("100%", false), "100%");
+        assert_eq!(percent_decode("%zz%4", false), "%zz%4");
+        assert_eq!(percent_decode("%C3%A9", false), "é");
+        assert_eq!(percent_decode("%FF", false), "\u{fffd}");
+    }
+
+    #[test]
+    fn query_parsing() {
+        assert_eq!(parse_query("a=1&b=2"), [("a".into(), "1".into()), ("b".into(), "2".into())]);
+        assert_eq!(parse_query("player=%E2%82%AA&x"), [("player".into(), "\u{20aa}".into()), ("x".into(), "".into())]);
+        assert_eq!(parse_query("a=1&&a=2"), [("a".into(), "1".into()), ("a".into(), "2".into())]);
+        assert!(parse_query("").is_empty());
+        assert_eq!(parse_query("q=a+b=c"), [("q".into(), "a b=c".into())]);
+    }
+
+    #[test]
+    fn database_addresses() {
+        assert_eq!(database_path("sqlite:///./data/rust-app.db").unwrap(), "./data/rust-app.db");
+        assert_eq!(database_path("sqlite:////tmp/x.db").unwrap(), "/tmp/x.db");
+        assert_eq!(database_path("sqlite://").unwrap(), ":memory:");
+        assert_eq!(database_path("sqlite:///").unwrap(), ":memory:");
+        assert_eq!(database_path("sqlite:///:memory:").unwrap(), ":memory:");
+        // the Python backend's database, however it is spelled
+        for bad in ["sqlite:///app.db", "sqlite:///./app.db", "sqlite:///./data/app.db", "sqlite:////home/u/backend/data/app.db", "sqlite:///data\\app.db"] {
+            assert!(database_path(bad).is_err(), "{bad} must be refused");
+        }
+        assert!(database_path("postgresql://x/y").is_err());
+        assert!(database_path("sqlite:///my-app.db").is_ok());
+    }
 }

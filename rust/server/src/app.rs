@@ -2,11 +2,11 @@
 //! `handle` is a plain function from a request to a response, so it can be tested without a socket.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use chrono::{Duration, SecondsFormat, Utc};
 use hoops_core::pyjson::{self, Value};
-use hoops_core::validate::{self, Date};
+use hoops_core::validate;
 use hoops_core::{court, names, text as coretext};
 use rusqlite::Connection;
 
@@ -46,9 +46,17 @@ impl App {
     }
 }
 
+/// Lock a mutex even if a handler panicked while holding it: the data (a connection, counters) is
+/// still usable, and one panic must not turn into a failure of every later request.
+fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 pub struct Req {
     pub method: String,
     pub path: String,
+    /// The query string as sent (without the `?`), kept for the redirect.
+    pub raw_query: String,
     pub query: Vec<(String, String)>,
     pub headers: HashMap<String, String>,
     pub body: Vec<u8>,
@@ -151,7 +159,7 @@ fn route(app: &App, req: &Req) -> R<Resp> {
             };
             if find(&toggled).is_some() {
                 let host = req.header("host").unwrap_or("localhost");
-                let query = if req.query.is_empty() { String::new() } else { String::new() };
+                let query = if req.raw_query.is_empty() { String::new() } else { format!("?{}", req.raw_query) };
                 return Ok(Resp::empty(307).with_header("Location", format!("http://{host}{toggled}{query}")));
             }
         }
@@ -240,7 +248,7 @@ fn authenticate(app: &App, req: &Req) -> R<(User, i64)> {
     if scheme.to_lowercase() != "bearer" || token.is_empty() {
         return Err(unauthorized());
     }
-    let conn = app.conn.lock().unwrap();
+    let conn = locked(&app.conn);
     let (token_id, user_id) = db::find_login(&conn, &security::token_hash(token), &now_iso()).map_err(internal)?.ok_or_else(unauthorized)?;
     let user = db::user_by_id(&conn, user_id).map_err(internal)?.ok_or_else(unauthorized)?;
     Ok((user, token_id))
@@ -273,7 +281,7 @@ fn token_response(app: &App, user: &User) -> R<Resp> {
     let expires_dt = now + Duration::days(db::TOKEN_LIFETIME_DAYS);
     let expires = expires_dt.to_rfc3339_opts(SecondsFormat::Micros, true);
     {
-        let conn = app.conn.lock().unwrap();
+        let conn = locked(&app.conn);
         db::insert_token(&conn, user.id, &security::token_hash(&raw), &created, &expires).map_err(internal)?;
     }
     let shown = expires_dt.to_rfc3339_opts(if expires_dt.timestamp_subsec_micros() == 0 { SecondsFormat::Secs } else { SecondsFormat::Micros }, true);
@@ -290,13 +298,13 @@ fn register(app: &App, req: &Req) -> R<Resp> {
     let body = read_body(req)?;
     let (o, whole) = object_of(&body).map_err(|e| unprocessable(&e))?;
     let reg = models::register(o, &whole).map_err(|e| unprocessable(&e))?;
-    if let Some(wait) = app.limits.lock().unwrap().register_attempts.hit(&client_ip(app, req)) {
+    if let Some(wait) = locked(&app.limits).register_attempts.hit(&client_ip(app, req)) {
         return Err(too_many(wait));
     }
     let key = models::text(&names::username_key(&units(&reg.username)));
     let hash = security::hash_password(&reg.password);
     let user = {
-        let conn = app.conn.lock().unwrap();
+        let conn = locked(&app.conn);
         if db::user_by_email(&conn, &reg.email).map_err(internal)?.is_some() {
             return Err(conflict("email"));
         }
@@ -321,12 +329,12 @@ fn login(app: &App, req: &Req) -> R<Resp> {
     let (o, whole) = object_of(&body).map_err(|e| unprocessable(&e))?;
     let b = models::login(o, &whole).map_err(|e| unprocessable(&e))?;
     let ip = client_ip(app, req);
-    let mut wait = app.limits.lock().unwrap().login_attempts.hit(&ip);
+    let mut wait = locked(&app.limits).login_attempts.hit(&ip);
     // `login.strip().casefold()`: Python's strip, then full case folding
     let name = models::text(&names::casefold(coretext::py_strip(&units(&b.login))));
     let key = models::text(&names::username_key(&units(&name)));
     let user = {
-        let conn = app.conn.lock().unwrap();
+        let conn = locked(&app.conn);
         if name.contains('@') { db::user_by_email(&conn, &name) } else { db::user_by_key(&conn, &key) }.map_err(internal)?
     };
     let who = match &user {
@@ -335,17 +343,17 @@ fn login(app: &App, req: &Req) -> R<Resp> {
     };
     let failures_key = format!("{ip}|{who}");
     if wait.is_none() {
-        wait = app.limits.lock().unwrap().login_failures.retry_after(&failures_key);
+        wait = locked(&app.limits).login_failures.retry_after(&failures_key);
     }
     if let Some(w) = wait {
         return Err(too_many(w));
     }
     let stored = user.as_ref().map(|u| u.password_hash.as_str()).unwrap_or(&app.dummy_hash);
     if !security::verify_password(&b.password, stored) || user.is_none() {
-        app.limits.lock().unwrap().login_failures.hit(&failures_key);
+        locked(&app.limits).login_failures.hit(&failures_key);
         return Err(detail(401, BAD_LOGIN));
     }
-    app.limits.lock().unwrap().login_failures.clear(&failures_key);
+    locked(&app.limits).login_failures.clear(&failures_key);
     let mut r = token_response(app, user.as_ref().unwrap())?;
     r.status = 200;
     Ok(r)
@@ -358,7 +366,7 @@ fn me(app: &App, req: &Req) -> R<Resp> {
 
 fn logout(app: &App, req: &Req) -> R<Resp> {
     let (_, token_id) = authenticate(app, req)?;
-    db::delete_token(&app.conn.lock().unwrap(), token_id).map_err(internal)?;
+    db::delete_token(&locked(&app.conn), token_id).map_err(internal)?;
     Ok(Resp::no_content())
 }
 
@@ -389,8 +397,11 @@ fn int_param(place: &str, name: &str, text: &str, lo: i128, hi: i128) -> Result<
 }
 
 fn owned_shot(app: &App, user: &User, id: i64) -> R<ShotRow> {
-    let conn = app.conn.lock().unwrap();
-    match db::shot_by_id(&conn, id).map_err(internal)? {
+    owned_shot_in(&locked(&app.conn), user, id)
+}
+
+fn owned_shot_in(conn: &Connection, user: &User, id: i64) -> R<ShotRow> {
+    match db::shot_by_id(conn, id).map_err(internal)? {
         Some(sh) if sh.owner_id == Some(user.id) => Ok(sh),
         _ => Err(not_found("Shot not found")),
     }
@@ -410,7 +421,7 @@ fn list_shots(app: &App, req: &Req) -> R<Resp> {
     if !errors.is_empty() {
         return Err(unprocessable(&errors));
     }
-    let rows = db::shots_of(&app.conn.lock().unwrap(), user.id, offset.unwrap(), limit.unwrap()).map_err(internal)?;
+    let rows = db::shots_of(&locked(&app.conn), user.id, offset.unwrap(), limit.unwrap()).map_err(internal)?;
     Ok(Resp::json(200, &J::Arr(rows.iter().map(shot_json).collect())))
 }
 
@@ -420,7 +431,7 @@ fn create_shot(app: &App, req: &Req) -> R<Resp> {
     let (o, whole) = object_of(&body).map_err(|e| unprocessable(&e))?;
     let c = models::shot_create(o, &whole).map_err(|e| unprocessable(&e))?;
     let mut row = ShotRow { id: 0, x: c.x, y: c.y, made: c.made, game_date: c.game_date.iso(), note: c.note, player: user.username.clone(), owner_id: Some(user.id) };
-    row.id = db::insert_shot(&app.conn.lock().unwrap(), &row).map_err(internal)?;
+    row.id = db::insert_shot(&locked(&app.conn), &row).map_err(internal)?;
     Ok(Resp::json(201, &shot_json(&row)))
 }
 
@@ -459,7 +470,9 @@ fn update_shot(app: &App, req: &Req, id_text: &str) -> R<Resp> {
         return Err(unprocessable(&errors));
     }
     let (id, upd) = (id.unwrap(), upd.unwrap());
-    let mut shot = owned_shot(app, &user, id)?;
+    // read, change and write under ONE lock, so two PATCHes (or a PATCH and a DELETE) cannot interleave
+    let conn = locked(&app.conn);
+    let mut shot = owned_shot_in(&conn, &user, id)?;
     if let Some(x) = upd.x {
         shot.x = x;
     }
@@ -475,15 +488,16 @@ fn update_shot(app: &App, req: &Req, id_text: &str) -> R<Resp> {
     if let Some(n) = upd.note {
         shot.note = n;
     }
-    db::update_shot(&app.conn.lock().unwrap(), &shot).map_err(internal)?;
+    db::update_shot(&conn, &shot).map_err(internal)?;
     Ok(Resp::json(200, &shot_json(&shot)))
 }
 
 fn delete_shot(app: &App, req: &Req, id_text: &str) -> R<Resp> {
     let (user, _) = authenticate(app, req)?;
     let id = shot_id(id_text).map_err(|e| unprocessable(&[e]))?;
-    owned_shot(app, &user, id)?;
-    db::delete_shot(&app.conn.lock().unwrap(), id).map_err(internal)?;
+    let conn = locked(&app.conn);
+    owned_shot_in(&conn, &user, id)?;
+    db::delete_shot(&conn, id).map_err(internal)?;
     Ok(Resp::no_content())
 }
 
@@ -506,7 +520,7 @@ fn chart_svg(app: &App, req: &Req) -> R<Resp> {
             return Err(unprocessable(&[VErr::new(t, loc(&["query", "player"]), s(p))]));
         }
     }
-    let mut shots = db::all_shots_of(&app.conn.lock().unwrap(), user.id).map_err(internal)?;
+    let mut shots = db::all_shots_of(&locked(&app.conn), user.id).map_err(internal)?;
     if let Some(p) = player {
         let wanted = names::casefold(coretext::py_strip(&units(p)));
         shots.retain(|sh| names::casefold(&units(&sh.player)) == wanted);
@@ -515,8 +529,6 @@ fn chart_svg(app: &App, req: &Req) -> R<Resp> {
     Ok(Resp { status: 200, headers: vec![], content_type: Some("image/svg+xml"), body: svg.into_bytes() })
 }
 
-#[allow(dead_code)]
-fn _unused(_: Date) {}
 
 #[cfg(test)]
 mod tests {
@@ -533,7 +545,7 @@ mod tests {
             headers.insert("authorization".to_string(), format!("Bearer {t}"));
         }
         headers.insert("host".to_string(), "localhost".to_string());
-        Req { method: method.into(), path: path.into(), query: vec![], headers, body: body.unwrap_or("").as_bytes().to_vec(), peer: Some("127.0.0.1".into()) }
+        Req { method: method.into(), path: path.into(), raw_query: String::new(), query: vec![], headers, body: body.unwrap_or("").as_bytes().to_vec(), peer: Some("127.0.0.1".into()) }
     }
 
     fn json(r: &Resp) -> Value {
@@ -638,6 +650,63 @@ mod tests {
         assert_eq!(first_type(&post(r#"{"x":NaN,"y":1,"made":true}"#)), "less_than_equal");
         // a bad JSON body is reported even without a login
         assert_eq!(handle(&a, &req("POST", "/shots", None, Some("{oops"))).status, 422);
+    }
+
+    #[test]
+    fn two_patches_at_once_do_not_undo_each_other() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let a = app();
+        let t = register(&a, "ana");
+        handle(&a, &req("POST", "/shots", Some(&t), Some(r#"{"x":1,"y":1,"made":true}"#)));
+        let finished = AtomicUsize::new(0);
+        // Thread X only ever raises x, thread Y only ever raises y (values stay inside the court: x up to 50,
+        // y up to 47). A third thread only reads. If a PATCH read the shot, then wrote back a stale copy after
+        // the other thread's write, the reader would see a field go DOWN.
+        std::thread::scope(|scope| {
+            for field in ["x", "y"] {
+                let (a, t, finished) = (&a, &t, &finished);
+                scope.spawn(move || {
+                    for i in 2..=45 {
+                        let body = format!(r#"{{"{field}":{i}}}"#);
+                        assert_eq!(handle(a, &req("PATCH", "/shots/1", Some(t), Some(&body))).status, 200);
+                    }
+                    finished.fetch_add(1, Ordering::SeqCst);
+                });
+            }
+            let (a, t, finished) = (&a, &t, &finished);
+            scope.spawn(move || {
+                let (mut last_x, mut last_y) = (1.0, 1.0);
+                while finished.load(Ordering::SeqCst) < 2 {
+                    let shot = json(&handle(a, &req("GET", "/shots/1", Some(t), None)));
+                    let (Value::Float(x), Value::Float(y)) = (field(&shot, "x"), field(&shot, "y")) else { panic!("not numbers") };
+                    assert!(*x >= last_x && *y >= last_y, "a field went back: x {last_x} -> {x}, y {last_y} -> {y}: a lost update");
+                    (last_x, last_y) = (*x, *y);
+                }
+            });
+        });
+    }
+
+    #[test]
+    fn the_slash_redirect_keeps_the_query_string() {
+        let a = app();
+        let mut r = req("GET", "/shots/", None, None);
+        r.raw_query = "limit=5&offset=2".into();
+        let resp = handle(&a, &r);
+        assert_eq!(resp.status, 307);
+        assert!(resp.headers.iter().any(|(k, v)| k == "Location" && v == "http://localhost/shots?limit=5&offset=2"));
+    }
+
+    #[test]
+    fn a_poisoned_lock_does_not_stop_later_requests() {
+        let a = app();
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _guard = a.conn.lock().unwrap();
+            panic!("a handler failed while holding the connection");
+        }));
+        assert!(result.is_err());
+        assert!(a.conn.is_poisoned());
+        assert_eq!(handle(&a, &req("GET", "/health", None, None)).status, 200);
+        register(&a, "ana"); // the database still works
     }
 
     #[test]

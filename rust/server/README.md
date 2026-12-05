@@ -10,7 +10,7 @@ target/debug/hoops_server --port 8031  # by hand: DATABASE_URL=sqlite:///some/fi
 ```
 
 Settings (the same names as the Python backend where there is one): `DATABASE_URL` (SQLite only: `sqlite:///relative.db`
-or `sqlite:////absolute.db`), `FRONTEND_ORIGINS`, `CLIENT_IP_HEADER`, `LOGIN_ATTEMPTS`, `LOGIN_FAILURES`,
+or `sqlite:////absolute.db`; `sqlite://` is in memory; any file named `app.db` is refused), `FRONTEND_ORIGINS`, `CLIENT_IP_HEADER`, `LOGIN_ATTEMPTS`, `LOGIN_FAILURES`,
 `REGISTER_ATTEMPTS`. Flags: `--host` (default 127.0.0.1), `--port` (default 8030).
 
 **It cannot touch the real app.** It refuses port 8000, and it refuses the Python backend's database file (any
@@ -38,6 +38,8 @@ format are copied from the Python backend and checked against it (see `../VERIFI
 | Dates as numbers | Fractional timestamps are rounded to the microsecond for positive numbers; tiny negative fractions behave differently. |
 | JSON | UTF-16/32 bodies are not detected (answered 400, Python would decode them). Nesting deeper than 900 levels is refused as Python's RecursionError is (the exact depth differs). |
 | Logging | No access log; the "wrong CLIENT_IP_HEADER" warning of the Python backend is not printed. |
+| Large bodies | A body over 4 MiB is refused with 413 `{"detail":"Request body too large"}`; the Python backend sets no limit of its own. |
+| Rate limiter | Ported with the same 10,000-key memory limit: a caller who makes thousands of different keys can push another caller's counter out (the same trade-off as the Python backend). |
 | Hash cost | The same scrypt parameters; the server runs hashing on a blocking thread. |
 
 ## Tests
