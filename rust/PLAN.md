@@ -151,8 +151,8 @@ in a PATCH is ignored (200); the demo's dates move with today's date.
 
 Built: `rust/core` (`hoops_core`: court geometry, `printable_text`, `str.strip`, `casefold`, `username_key`, username
 rule, common passwords, and `pyfloat::hypot`, a bit-exact port of Python's `math.hypot`), `rust/core-py` (PyO3
-bridge, abi3), `rust/equiv/tests/test_core_equiv.py` (12 Hypothesis properties) and `rust/equiv/run_gate.sh`.
-Gate: green (Rust tests; 12 properties x 20,000 draws, about 5 minutes). Two real differences were found and fixed
+bridge, abi3), `rust/equiv/tests/test_core_equiv.py` (12 tests, 10 of them Hypothesis properties) and `rust/equiv/run_gate.sh`.
+Gate: green (Rust tests; 10 properties x 20,000 draws, about 5 minutes). Two real differences were found and fixed
 (hypot in the last bit; Unicode 18 vs 16 tables) and two bugs were planted to prove the tests can fail; one of them
 exposed a weak generator, now fixed. Details in VERIFICATION.md. Left for later phases: chart numbers (with the
 chart endpoint), hashing, dates.

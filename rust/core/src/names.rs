@@ -6,10 +6,6 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::text::py_strip;
 
-fn is_surrogate(cp: u32) -> bool {
-    (0xD800..=0xDFFF).contains(&cp)
-}
-
 /// Apply `f` to every run of real characters; lone surrogates pass through unchanged,
 /// as they do in Python (they have no case and no decomposition, and they block
 /// composition, so cutting the text at them changes nothing).
@@ -24,8 +20,8 @@ fn map_runs(code_points: &[u32], f: impl Fn(&str) -> String) -> Vec<u32> {
     };
     for &cp in code_points {
         match char::from_u32(cp) {
-            Some(c) if !is_surrogate(cp) => run.push(c),
-            _ => {
+            Some(c) => run.push(c), // surrogates are not `char`s: they fall to the arm below
+            None => {
                 flush(&mut run, &mut out);
                 out.push(cp);
             }

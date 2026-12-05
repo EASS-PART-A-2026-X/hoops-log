@@ -12,6 +12,7 @@ HYP_EXAMPLES sets how many inputs per property (default 20000; the CI-sized run 
 import csv
 import math
 import os
+import sys
 from pathlib import Path
 
 import hoops_core_py as rs
@@ -81,6 +82,8 @@ def circle_points(draw):
     x = court.HOOP_X + draw(st.sampled_from([-dx, dx]))
     x = draw(st.sampled_from([math.nextafter(x, -math.inf), x, math.nextafter(x, math.inf)]))
     return (x, y)
+
+
 YS = st.one_of(st.floats(0, 47), near(EDGE_Y), st.sampled_from([0.0, -0.0, 47.0]))
 POINTS = st.one_of(st.tuples(XS, YS), circle_points())
 # outside the valid domain the backend never calls the geometry (validation answers first),
@@ -133,6 +136,7 @@ def test_court_in_domain(point):
 @given(ANY_FLOAT, ANY_FLOAT)
 def test_court_outside_domain(x, y):
     assert rs.zone_of(x, y) == court.zone_of(x, y).value
+    assert rs.shot_type_of(x, y) == court.shot_type_of(x, y).value
     assert rs.is_three(x, y) == court.is_three(x, y)
 
 
@@ -199,7 +203,38 @@ def test_hypot_is_bit_identical(a, b):
     assert got == want or (math.isnan(got) and math.isnan(want)), (a, b, got, want)
 
 
+# Strictly below the smallest normal float, so every draw is subnormal; mixed with a normal
+# float and with tiny normals, because the subnormal branch rescales both arguments together.
+SUBNORMAL = st.floats(min_value=5e-324, max_value=sys.float_info.min, exclude_max=True, allow_subnormal=True)
+TINY = st.one_of(SUBNORMAL, st.floats(min_value=sys.float_info.min, max_value=1e-300), st.just(0.0))
+
+
 @PROFILE
-@given(st.floats(allow_subnormal=True, min_value=0, max_value=1e-300), st.floats(allow_subnormal=True, min_value=0, max_value=1e-300))
+@given(SUBNORMAL, TINY)
 def test_hypot_subnormals(a, b):
     assert rs.py_hypot(a, b) == math.hypot(a, b)
+    assert rs.py_hypot(b, a) == math.hypot(b, a)
+
+
+def test_hypot_subnormal_branch_is_reached():
+    # guard against the generator drifting back out of the subnormal range
+    assert 5e-324 < sys.float_info.min / 2 < sys.float_info.min
+    assert rs.py_hypot(5e-324, 5e-324) == math.hypot(5e-324, 5e-324) != 0.0
+
+
+# --- every code point, one by one: pins the Unicode table versions of the Rust crates ---------
+
+
+def test_every_code_point_agrees():
+    """All 1,114,112 code points alone (and each after a combining mark, which exercises NFKC
+    reordering). Hypothesis samples; this sweep covers the whole code space, so a crate on a
+    different Unicode version than Python fails here, wherever the difference is."""
+    for cp in range(0x110000):
+        one = [cp]
+        s = chr(cp)
+        assert rs.printable_text(one) == py_text_error(s), hex(cp)
+        assert rs.casefold(one) == cps(s.casefold()), hex(cp)
+        assert rs.username_key(one) == cps(py_username_key(s)), hex(cp)
+        assert rs.py_strip(one) == cps(s.strip()), hex(cp)
+        marked = [0x301, cp]  # a combining mark first: NFKC may reorder or compose
+        assert rs.username_key(marked) == cps(py_username_key(text_of(marked))), hex(cp)
