@@ -1,6 +1,6 @@
 # Rust port with cross-language equivalence checks: plan
 
-Status: phase 0 done (see the end of this file); phases 1-8 not started. Nothing outside `rust/` changes. The Python backend, AI service and
+Status: phases 0 and 1 done (results at the end of this file and in VERIFICATION.md); phases 2-8 not started. Nothing outside `rust/` changes. The Python backend, AI service and
 TypeScript frontend stay as they are and stay the **reference**.
 
 ## Question
@@ -146,3 +146,13 @@ input domain is written down in `rust/equiv/domain.md`, including the traps and 
 Not yet installed (installed in the phase that needs them): Kani (phase 4), Hypothesis, CrossHair, Z3, Crossfuzz,
 Lean (phases 1, 2, 4, 5, 8). Findings while recording: `chart.svg`, `demo/shots` and `/chat` need a login; a null
 in a PATCH is ignored (200); the demo's dates move with today's date.
+
+## Phase 1 result (2026-12-05)
+
+Built: `rust/core` (`hoops_core`: court geometry, `printable_text`, `str.strip`, `casefold`, `username_key`, username
+rule, common passwords, and `pyfloat::hypot`, a bit-exact port of Python's `math.hypot`), `rust/core-py` (PyO3
+bridge, abi3), `rust/equiv/tests/test_core_equiv.py` (14 tests: 10 Hypothesis properties, the golden replay, the corner length, a fixed smallest-subnormal check and an every-code-point sweep) and `rust/equiv/run_gate.sh`.
+Gate: green (Rust tests; 10 properties x 20,000 draws, about 5 minutes). Two real differences were found and fixed
+(hypot in the last bit; Unicode 18 vs 16 tables) and two bugs were planted to prove the tests can fail; one of them
+exposed a weak generator, now fixed. Details in VERIFICATION.md. Left for later phases: chart numbers (with the
+chart endpoint), hashing, dates.
