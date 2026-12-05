@@ -1,0 +1,134 @@
+# Rust port with cross-language equivalence checks: plan
+
+Status: PLAN ONLY (nothing built yet). Nothing outside `rust/` changes. The Python backend, AI service and
+TypeScript frontend stay as they are and stay the **reference**.
+
+## Question
+
+How do we verify that two implementations in different languages are functionally equivalent?
+For every valid input both must show the same observable behaviour:
+
+- return values and complex data structures
+- exceptions and errors
+- state changes and side effects
+- termination behaviour
+
+Equivalence of arbitrary programs is undecidable. Testing and fuzzing give **evidence and counterexamples**;
+formal methods give **proofs under stated assumptions**. Every claim in this folder says which of the two it is.
+
+## Scope (decided with the owner)
+
+- Full scope: backend, AI service, frontend.
+- **No additional AI.** The Rust AI service keeps the same contract and calls the same hosted model
+  (same provider chain, same fake models in tests). No new model, no AI-written proofs, no AI in the harness.
+- Keep the verification line exactly as in the brief (below).
+
+## The line and the flow (from the brief, kept as is)
+
+Verification ladder, weakest to strongest:
+
+1. Property-based testing: generate structured inputs, compare outputs.
+2. Differential fuzzing: search automatically for behaviour differences.
+3. Symbolic execution: explore execution paths with symbolic inputs.
+4. Bounded model checking: exhaustive inside explicit bounds.
+5. Relational verification: prove equivalence over a common formal representation.
+6. Theorem proving: machine-checked proofs.
+
+Architecture:
+
+```
+Python + Rust -> common input domain -> differential fuzzing -> symbolic execution
+              -> common semantic model -> formal verification
+```
+
+Tool for each step:
+
+| Step | Tool | Used for |
+|---|---|---|
+| bridge | PyO3 | call the Rust `core` crate from Python, same process, same inputs |
+| property tests | Hypothesis | structured inputs, compare Python vs Rust outputs |
+| differential fuzzing | Crossfuzz | same inputs into both, report any difference |
+| symbolic (Python side) | CrossHair | paths and counterexamples of the Python pure functions |
+| bounded model checking (Rust side) | Kani | no panic, no overflow, properties inside bounds |
+| relational / SMT | Z3 | both functions encoded in one model, ask "can they differ?" |
+| theorem proving | Lean 4 | machine-checked proof for the small pure core |
+
+The **common input domain** is one written spec (`rust/equiv/domain.md` plus JSON Schemas): the legal values of x,
+y, made, dates, names, passwords, request sequences. Every tool above draws from it, so "valid input" means the
+same thing everywhere.
+
+The **common semantic model** is a small pure model (zone, shot type, name keys, validation rules, chart numbers)
+written once in a form Z3 and Lean can both read. Python and Rust are each shown equal to it, so they are equal
+to each other.
+
+## Layout
+
+```
+rust/
+  Cargo.toml         workspace
+  core/              pure logic (court zones, shot_type, name keys, validators, chart numbers)
+  core-py/           PyO3 wrapper so Python can call `core`
+  server/            axum + sqlx, same endpoints as backend/
+  ai-service/        same contract as ai-service/
+  web/               frontend in Rust compiled to WASM
+  equiv/             domain spec, Hypothesis tests, Crossfuzz targets, CrossHair, Z3, golden fixtures
+  lean/              Lean 4 model and proofs
+  PLAN.md  VERIFICATION.md
+```
+
+## Phases (one PR each into `main`, regular merge, one request per PR)
+
+Each phase has a **gate**: the previous phase's checks stay green, and the new phase's equivalence check reports
+zero differences, or a recorded and explained one.
+
+**Phase 0: reference freeze.** Install toolchain (rustup, Kani, uv for Python tools). Export the backend's
+`openapi.json`; record golden request/response pairs from a throwaway Python backend (never port 8000, never real
+data). Write `domain.md`. Gate: the golden set replays green against Python.
+
+**Phase 1: `core` crate and the bridge.** Port `court.py`, name/validation rules from `models.py`/`users.py`,
+`security.py` pure parts, chart number logic. PyO3 wrapper. Hypothesis compares Python and Rust on the shared
+domain (ladder step 1). Gate: 0 differences over a large fixed-seed run.
+
+**Phase 2: differential fuzzing.** Crossfuzz targets for each pure function, then a request-sequence fuzzer for
+the HTTP layer (same random sequence to both servers, diff status, body shape, DB state) (ladder step 2).
+Gate: 0 unexplained differences; each found difference is minimised and kept as a regression case.
+
+**Phase 3: `server` crate.** Endpoints in this order: health, auth, shots CRUD, chart, demo, history, chat.
+SQLite and Postgres. Same env settings (`DATABASE_URL`, limits, `CLIENT_IP_HEADER`, ...). Same tests ported.
+Gate per group: the request-sequence fuzzer shows 0 diffs before the next group starts.
+
+**Phase 4: symbolic and bounded checks** (ladder steps 3 and 4). CrossHair on Python pure functions; Kani on the
+Rust ones: no panic, no overflow, zone and shot-type properties for every point in the court inside bounds.
+Gate: all harnesses pass; the bounds are written down.
+
+**Phase 5: relational check** (step 5). Z3: Python function and Rust function encoded in the common model, query
+"exists input where outputs differ" returns unsat inside the stated domain. Gate: unsat, with the encoding reviewed.
+
+**Phase 6: AI service in Rust.** Same `/chat` contract, same fallback chain, same limits and deadlines. The model
+call stays an HTTP call. Equivalence is checked on the contract with fake models (identical fixtures both sides);
+a real model is non-deterministic, so it is **not** claimed equal (documented). No new model is added.
+
+**Phase 7: frontend in Rust (WASM).** Pure logic first (`stats`, `film`, `cardData`, `verdict`, `shooter` key rules)
+into `core`, checked like phase 1; then the UI. Ported Vitest cases run against the WASM build; the Playwright e2e
+suite runs against the Rust frontend with the same assertions. Gate: e2e green on both frontends. Biggest phase
+by far (3D court and Deni are about 3k lines of Three.js).
+
+**Phase 8: theorem proving** (step 6). Lean 4 model of the small pure core (zone and shot-type classification, name
+keys) and a proof it matches the common model; the link from Lean to the Rust and Python code is the documented
+assumption, not a proof. Gate: `lake build` green.
+
+## Known difficulties (decide early, write the answer in VERIFICATION.md)
+
+1. Password hashes and session tokens must be accepted across implementations (check the exact scheme in phase 0).
+2. Float formatting in chart SVG: compare normalised numbers, or fix formatting in the spec.
+3. Pydantic coercion quirks ("1.5", "yes" accepted today; a Python test records it): copy deliberately or change both.
+4. Error message wording: pin status code and error shape exactly; wording is a separate explicit decision.
+5. Time and randomness (tokens, dates, rate-limit windows): inject a clock and seed in both.
+6. Limits of each tool: Kani and CrossHair are bounded, Hypothesis and Crossfuzz are samples, Lean covers only the
+   modelled part. VERIFICATION.md lists, per claim, the level reached and the assumptions.
+
+## Rules that stay
+
+Never touch port 8000 or real data; throwaway backends only. No AI attribution lines. No links to other repos in
+PR or commit text. Test in a real browser before saying a UI works. This work must not delay the EX3 deliverables
+(evals, `v1.0.0`, video; due 11 Jan 2027).
