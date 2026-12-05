@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["core", "core-py"]
+members = ["core", "core-py", "fuzz-targets"]
 
 [workspace.package]
 edition = "2024"

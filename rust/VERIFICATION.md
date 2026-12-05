@@ -44,3 +44,42 @@ common passwords). Rust: `rust/core`. Bridge: `rust/core-py` (PyO3). Tests: `rus
 - A JSON body with a lone surrogate (`"\ud800"`) cannot be parsed by Rust's `serde_json`; the Python server
   answers 422 with the text rule's message. The HTTP layer (phase 3) has to handle that on purpose.
 - Not covered yet: chart SVG numbers, token and password hashing, dates, the HTTP layer.
+
+## Phase 2: differential fuzzing (ladder step 2)
+
+Setup, input rules and commands: `rust/equiv/fuzz/README.md`. Tools: Crossfuzz 0.0.2 (prebuilt release binary,
+checksum checked) with its Python 0.0.3 and Rust 0.0.1 harnesses; `rust/equiv/seqfuzz.py` for HTTP conversations.
+
+| Claim | Evidence | Level |
+|---|---|---|
+| `court`, `hypot` and `text` targets: Python and Rust give identical output on mutated inputs | three campaigns on the real code, 5 minutes each, in parallel, coverage-guided on both sides: 66,419 / 73,839 / 60,873 executions, 0 findings, 0 crashes, 0 timeouts (2026-12-05) | evidence (sampled; coverage-guided, not exhaustive) |
+| The request-sequence fuzzer reports nothing for two identical servers | Python against Python, 400 random conversations, 16,400 steps compared, 0 differences | tests the fuzzer, not the Rust port (there is no Rust server yet) |
+
+### Do the fuzzers really find bugs? (planted bugs, 2026-12-05)
+
+- Rust `hypot` replaced by the system `hypot`: found by the `hypot` campaign and by the `court` campaign, each
+  within 120 seconds, with no hint. **Not** found through the seed holding the exact failing point (see below).
+- Unicode 18 normalization tables: found by the `text` campaign, 5 findings in 45 seconds.
+- Sequence fuzzer, Python server B with left-wing shots reported as right-wing: found in the first conversation.
+- Sequence fuzzer, server B whose login accepts any password: found in the first conversation (401 against 200).
+
+### Things that went wrong on the way (and were fixed)
+
+1. Crossfuzz does not compare its seed files as they are; it only mutates them. The planted `hypot` bug was
+   therefore not caught through its seed, which the first plumbing check expected. Fuzzing found it by mutation.
+2. The first random conversations never logged in (most answers 401), so they proved little. Each now starts with a
+   valid sign-up, refers to "the last shot created" and uses mostly valid values.
+3. A server left running by a failed start answered a later run and produced a false difference. The fuzzer now
+   refuses a busy port and stops the whole process group of each server it starts.
+
+### Limits
+
+- Fuzzing finds differences; it cannot show there are none. Mutation-based search is weak on exact boundaries (the
+  circle generator in the Hypothesis tests is still the sharper tool for the arc).
+- Even after the fixes about half of the random steps stop at login (answered 401): logged-out, failed or random
+  tokens. Valid create/update/delete paths are exercised (for example 1,765 shot creations and 158 successful
+  updates in the 400-conversation run) but the HTTP fuzzing is not deep.
+- The comparison covers status, content type, `Retry-After` and body (tokens and timestamps masked). Chat and AI
+  endpoints are only requested for their error answers; rate-limit behaviour is not fuzzed (limits are raised).
+- The two decoders (Python `py/decode.py`, Rust `fuzz-targets/src/lib.rs`) must stay identical; a mismatch would show
+  up as a false difference, not as a missed one.

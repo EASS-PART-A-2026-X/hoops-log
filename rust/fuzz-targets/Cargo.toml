@@ -1,0 +1,9 @@
+[package]
+name = "hoops_fuzz_targets"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+crossfuzz = "=0.0.1"
+hoops_core = { version = "0.1.0", path = "../core" }

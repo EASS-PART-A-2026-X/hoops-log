@@ -1,0 +1,238 @@
+"""Differential request-sequence fuzzer: the same random conversation against two servers.
+
+  python seqfuzz.py --a http://127.0.0.1:8021 --b http://127.0.0.1:8022 --sequences 100 --seed 1
+  python seqfuzz.py --spawn-python-pair --sequences 100 --seed 1          # Python vs Python
+  python seqfuzz.py --spawn-python-pair --mutant zone --sequences 100     # must find a difference
+
+A sequence is a scenario file (the same JSON as scenarios/*.json), built from a seed, so it is
+replayable and does not depend on the answers. Both servers see exactly the same history; the
+answers are compared step by step (status, content type, Retry-After, body with the volatile
+fields masked). The first difference is saved to findings/ with both answers.
+
+Never uses port 8000 or a real database: spawned servers use throwaway databases on ports 8021/8022.
+"""
+
+import argparse
+import json
+import os
+import random
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+import httpx
+
+sys.path.insert(0, str(Path(__file__).parent))
+from run_scenario import mask, run  # noqa: E402
+
+HERE = Path(__file__).parent
+BACKEND = HERE.parent.parent / "backend"
+MASKED = {"token", "created_at", "expires_at"}
+
+NAMES = ["ana", "bob", "Cleo_9", "dan.k", "ANA", "ａｎａ", "x", "a" * 31, "bad name", "קובי", "émile", "ok-name_1"]
+GOOD_PASSWORD = "correct horse battery"
+PASSWORDS = [GOOD_PASSWORD, "short", "password123", "ana", "p" * 129, "pässwörd-long-enough", " " * 10, "\ud800" + "x" * 12, "tab\tin the middle ok"]
+NOTES = ["", "layup", "x" * 200, "x" * 201, "שלום", "bell\x07", "\ud800", "line\nbreak", "￾", "  padded  "]
+DATES = ["2026-11-01", "2026-02-30", "2026-13-01", "", "2999-01-01", "1999-12-31", 20261201, None, "2026-1-1", "2026-12-05"]
+MADE = [True, False, "yes", "no", 1, 0, "maybe", None, "true", 2, "1"]
+FLOATS = [0, 50, 47, -1, 51, 25, 5.25, 12.5, 30.123456789, 1e308, "12", "abc", None, True, 2.5, 46.9999999, 0.0000001]
+
+
+def pick(rng, items):
+    return items[rng.randrange(len(items))]
+
+
+def person(rng, k):
+    name = pick(rng, NAMES) if rng.random() < 0.6 else f"user{k}"
+    return {"email": f"{name}{k}@example.com" if rng.random() < 0.9 else pick(rng, ["nope", "a@b", "", "A@Example.COM"]),
+            "username": name, "password": pick(rng, PASSWORDS) if rng.random() < 0.5 else GOOD_PASSWORD}
+
+
+def court_value(rng, top):
+    # mostly valid numbers, so the valid paths get exercised; the rest come from the nasty list
+    return round(rng.uniform(0, top), rng.choice([0, 1, 3, 9])) if rng.random() < 0.8 else pick(rng, FLOATS)
+
+
+def shot_body(rng, full):
+    made = rng.choice([True, False]) if rng.random() < 0.8 else pick(rng, MADE)
+    body = {"x": court_value(rng, 50), "y": court_value(rng, 47), "made": made}
+    if rng.random() < 0.6:
+        body["game_date"] = pick(rng, DATES[:1] + DATES[-1:]) if rng.random() < 0.7 else pick(rng, DATES)
+    if rng.random() < 0.4:
+        body["note"] = pick(rng, NOTES)
+    if rng.random() < 0.05:
+        body[pick(rng, ["zone", "player", "owner_id", "id"])] = "x"
+    if not full:  # a patch sends only some fields
+        body = {k: v for k, v in body.items() if rng.random() < 0.5}
+    return body
+
+
+def sequence(rng, index, length):
+    steps, users, registered = [], [], []
+    # every conversation starts with a valid sign-up: without a login most steps would stop at 401
+    first = f"fz{index}_{rng.randrange(10**6)}"
+    steps.append({"name": f"s{index}.reg", "method": "POST", "path": "/auth/register", "save": {"u0": "token"},
+                  "json": {"email": f"{first}@example.com", "username": first, "password": GOOD_PASSWORD, "password_confirm": GOOD_PASSWORD}})
+    users.append("u0")
+    registered.append(first)
+
+    def auth():
+        r = rng.random()
+        if r < 0.75 and users:
+            return {"auth": pick(rng, users)}
+        if r < 0.85:
+            return {"auth_raw": pick(rng, ["garbage", "x y", "a" * 500, "Bearer"])}
+        return {}
+
+    def sid():
+        if rng.random() < 0.65:
+            return "{shot}"  # the last shot this conversation created
+        return pick(rng, [1, 2, 3, rng.randrange(1, 400), 0, -1, 10**12, "abc", "1.5"])
+
+    for n in range(length):
+        r = rng.random()
+        step = {"name": f"s{index}.{n}"}
+        if r < 0.10:
+            who = f"u{len(users)}"
+            reg = person(rng, f"{index}x{n}")
+            reg["password_confirm"] = reg["password"] if rng.random() < 0.9 else GOOD_PASSWORD
+            if rng.random() < 0.05:
+                reg["extra"] = 1
+            step |= {"method": "POST", "path": "/auth/register", "json": reg, "save": {who: "token"}}
+            users.append(who)
+            registered.append(reg["username"])
+        elif r < 0.18:
+            who = f"u{len(users)}"
+            good = rng.random() < 0.7
+            body = {"login": pick(rng, registered) if good else pick(rng, NAMES), "password": GOOD_PASSWORD if good else pick(rng, PASSWORDS)}
+            step |= {"method": "POST", "path": "/auth/login", "json": body, "save": {who: "token"}}
+            users.append(who)
+        elif r < 0.23:
+            step |= {"method": "GET", "path": "/auth/me", **auth()}
+        elif r < 0.26:
+            step |= {"method": "POST", "path": "/auth/logout", **auth()}
+        elif r < 0.50:
+            step |= {"method": "POST", "path": "/shots", "json": shot_body(rng, True), "save": {"shot": "id"}, **auth()}
+        elif r < 0.58:
+            step |= {"method": "GET", "path": "/shots", **auth()}
+        elif r < 0.66:
+            step |= {"method": "GET", "path": f"/shots/{sid()}", **auth()}
+        elif r < 0.78:
+            step |= {"method": "PATCH", "path": f"/shots/{sid()}", "json": shot_body(rng, False), **auth()}
+        elif r < 0.86:
+            step |= {"method": "DELETE", "path": f"/shots/{sid()}", **auth()}
+        elif r < 0.91:
+            step |= {"method": "GET", "path": pick(rng, ["/chart.svg", "/chart.svg?player=ana", "/chart.svg?player=%E2%82%AA"]), **auth()}
+        elif r < 0.93:
+            step |= {"method": "GET", "path": "/demo/shots", "mask": ["game_date"], **auth()}
+        elif r < 0.95:
+            step |= {"method": "GET", "path": "/health"}
+        elif r < 0.98:
+            step |= {"method": "POST", "path": "/shots", "raw": pick(rng, ["{not json", "[]", "null", '{"x": NaN, "y": 1, "made": true}', '"str"', ""]),
+                     "content_type": pick(rng, ["application/json", "text/plain"]), **auth()}
+        else:
+            step |= {"method": pick(rng, ["PUT", "GET", "DELETE", "POST"]), "path": pick(rng, ["/nope", "/shots/", "/auth", "/chat", "/chat/status", "/chat/history"]), **auth()}
+        steps.append(step)
+    return {"masked_fields": sorted(MASKED), "steps": steps}
+
+
+def sender(base):
+    client = httpx.Client(base_url=base, timeout=60)
+    return lambda req: client.request(**req)
+
+
+def stop(proc):
+    """`uv run` starts the server as a child: stop the whole group, not only the wrapper."""
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+
+
+def port_is_free(port):
+    import socket
+
+    with socket.socket() as sock:
+        return sock.connect_ex(("127.0.0.1", port)) != 0
+
+
+def spawn(port, mutant):
+    if not port_is_free(port):
+        raise SystemExit(f"port {port} is already in use (an old fuzz server?): stop it first")
+    tmp = tempfile.mkdtemp(prefix=f"seqfuzz-{port}-")
+    env = {**os.environ, "DATABASE_URL": f"sqlite:///{tmp}/fuzz.db", "LOGIN_ATTEMPTS": "1000000",
+           "LOGIN_FAILURES": "1000000", "REGISTER_ATTEMPTS": "1000000", "PYTHONPATH": f"{HERE}:{BACKEND}"}
+    target = "seqfuzz_mutants:app" if mutant else "app.main:app"
+    if mutant:
+        env["SEQFUZZ_MUTANT"] = mutant
+    proc = subprocess.Popen(["uv", "run", "uvicorn", target, "--port", str(port), "--log-level", "warning", "--app-dir", str(HERE) if mutant else "."],
+                            cwd=BACKEND, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+    for _ in range(100):
+        try:
+            if httpx.get(f"http://127.0.0.1:{port}/health", timeout=2).status_code == 200:
+                return proc
+        except httpx.HTTPError:
+            time.sleep(0.3)
+    stop(proc)
+    raise SystemExit(f"server on {port} did not start: {proc.stderr.read().decode()[-500:]}")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--a")
+    ap.add_argument("--b")
+    ap.add_argument("--spawn-python-pair", action="store_true")
+    ap.add_argument("--mutant", help="make server B differ on purpose (see seqfuzz_mutants.py)")
+    ap.add_argument("--sequences", type=int, default=50)
+    ap.add_argument("--length", type=int, default=40)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--findings", default=str(HERE / "fuzz" / "work" / "seqfuzz"))
+    args = ap.parse_args()
+
+    procs = []
+    if args.spawn_python_pair:
+        try:
+            procs.append(spawn(8021, None))
+            procs.append(spawn(8022, args.mutant))
+        except BaseException:
+            for p in procs:
+                stop(p)
+            raise
+        args.a, args.b = "http://127.0.0.1:8021", "http://127.0.0.1:8022"
+    for url in (args.a, args.b):
+        if url and ":8000" in url:
+            raise SystemExit("refusing port 8000: that is the real app")
+    send_a, send_b = sender(args.a), sender(args.b)
+    rng = random.Random(args.seed)
+    steps_run = diffs = 0
+    from collections import Counter
+    hist = Counter()
+    try:
+        for i in range(args.sequences):
+            scenario = sequence(rng, i, args.length)
+            ra, rb = run(send_a, scenario, strict=False), run(send_b, scenario, strict=False)
+            steps_run += len(ra)
+            hist.update((st["method"], r["status"]) for st, r in zip(scenario["steps"], ra, strict=True))
+            bad = [(s, a, b) for s, a, b in zip(scenario["steps"], ra, rb, strict=True) if a != b]
+            if bad:
+                diffs += 1
+                out = Path(args.findings)
+                out.mkdir(parents=True, exist_ok=True)
+                (out / f"seed{args.seed}-seq{i}.json").write_text(json.dumps(
+                    {"seed": args.seed, "sequence": i, "scenario": scenario,
+                     "first_difference": {"step": bad[0][0], "a": bad[0][1], "b": bad[0][2]}}, indent=1, default=str))
+                print(f"DIFFERENCE in sequence {i}, step {bad[0][0]['name']}: {json.dumps(bad[0][1])[:200]} <-> {json.dumps(bad[0][2])[:200]}")
+                break  # the two servers now hold different data: later answers would be noise
+    finally:
+        for p in procs:
+            stop(p)
+    print("answers seen (method, status): " + ", ".join(f"{m} {c}={n}" for (m, c), n in sorted(hist.items())))
+    print(f"{args.sequences if not diffs else i + 1} sequences, {steps_run} steps compared, {diffs} difference(s)")
+    return 2 if diffs else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

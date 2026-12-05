@@ -27,15 +27,21 @@ def build_request(step: dict, tokens: dict[str, str]) -> dict:
     kwargs: dict = {}
     headers: dict[str, str] = {}
     if "auth" in step:
-        headers["Authorization"] = f"Bearer {tokens[step['auth']]}"
+        # a login that failed earlier has no token: send a token that cannot exist
+        headers["Authorization"] = f"Bearer {tokens.get(step['auth'], 'no-such-login')}"
     if "auth_raw" in step:
         headers["Authorization"] = f"Bearer {step['auth_raw']}"
     path = step["path"] + "a" * step.get("query_pad", 0)
+    for var, value in tokens.items():  # `{shot}` etc.: a value saved by an earlier step
+        path = path.replace("{" + var + "}", str(value))
+    path = path.replace("{shot}", "0")  # nothing saved yet
     if "json" in step:
         body = dict(step["json"])
         if "note_pad" in step:
             body["note"] = "x" * step["note_pad"]
-        kwargs["json"] = body
+        # sent as escaped text so that lone surrogates (\ud800) can be sent too
+        kwargs["content"] = json.dumps(body)
+        headers["Content-Type"] = "application/json"
     if "raw" in step:
         kwargs["content"] = step["raw"]
         headers["Content-Type"] = step.get("content_type", "text/plain")
@@ -50,7 +56,7 @@ def mask(value, fields):
     return value
 
 
-def run(send, scenario: dict) -> list[dict]:
+def run(send, scenario: dict, strict: bool = True) -> list[dict]:
     tokens: dict[str, str] = {}
     results = []
     fields = set(scenario["masked_fields"])
@@ -60,9 +66,11 @@ def run(send, scenario: dict) -> list[dict]:
         if ctype == "application/json" and resp.content:
             body = resp.json()
             for var, key in step.get("save", {}).items():
+                if key not in body and not strict:
+                    continue  # a failed login has no token: normal in a fuzzed conversation
                 if key not in body:
                     raise SystemExit(f"step '{step['name']}': no '{key}' in {resp.status_code} {body}")
-                tokens[var] = body[key]
+                tokens[var] = str(body[key]) if key == "id" else body[key]
             body = mask(body, fields | set(step.get("mask", [])))
         else:
             body = resp.text

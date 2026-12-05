@@ -1,0 +1,29 @@
+# Differential campaign: the Python backend's code against the Rust hoops_core, same bytes in.
+# Run from rust/equiv/fuzz/ with ~/.cargo/bin and ~/.local/bin on PATH:
+#   crossfuzz run court.toml --build --stop-after 60s
+[campaign]
+name = "court"
+timeout = "30m"
+exec_timeout = "2s"
+max_input_size = 256
+
+[corpus]
+seed_dir = "./seeds/court"
+corpus_dir = "./work/court/corpus"
+findings_dir = "./work/court/findings"
+
+[[target]]
+name = "python_backend"
+language = "python"
+binary = "../.venv/bin/python"
+args = ["./py/court.py"]
+env = ["PYTHONPATH=../../../backend:./py", "DATABASE_URL=sqlite:////tmp/equiv-fuzz-unused.db"]
+
+[[target]]
+name = "rust_core"
+language = "rust"
+binary = "../../target/release/court"
+build_cmd = "cd ../../fuzz-targets && cargo rustc --release --bin court -- -C passes=sancov-module -C llvm-args=-sanitizer-coverage-level=3 -C llvm-args=-sanitizer-coverage-trace-pc-guard"
+
+[comparator]
+type = "byte_equal"
