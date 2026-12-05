@@ -72,8 +72,16 @@ checksum checked) with its Python 0.0.3 and Rust 0.0.1 harnesses; `rust/equiv/se
 3. A server left running by a failed start answered a later run and produced a false difference. The fuzzer now
    refuses a busy port and stops the whole process group of each server it starts.
 
+4. The cold review of the fuzzer's own code found real gaps, now fixed: the spawned servers' output went to a pipe
+   nobody read (a full pipe would hang a long run), the start-up wait did not notice a server that had died, the stop did
+   not wait, the port-8000 refusal was a substring test, a missing login token was silently replaced in strict mode,
+   `run_real.sh` hid failed campaigns, and the Python text twin copied the username rule instead of calling it.
+   Each guard was tried on purpose (busy port, port 8000, missing arguments, a broken campaign gives exit 1).
+
 ### Limits
 
+- The fuzzers' supply chain: the Crossfuzz binary, its PyPI harness and its crates.io harness are by one author, and
+  the crate is new and little used. They run only on a developer machine, are pinned, and are not part of the app or CI.
 - Fuzzing finds differences; it cannot show there are none. Mutation-based search is weak on exact boundaries (the
   circle generator in the Hypothesis tests is still the sharper tool for the arc).
 - Even after the fixes about half of the random steps stop at login (answered 401): logged-out, failed or random

@@ -22,6 +22,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from urllib.parse import urlparse
 
 import httpx
 
@@ -136,7 +137,7 @@ def sequence(rng, index, length):
         else:
             step |= {"method": pick(rng, ["PUT", "GET", "DELETE", "POST"]), "path": pick(rng, ["/nope", "/shots/", "/auth", "/chat", "/chat/status", "/chat/history"]), **auth()}
         steps.append(step)
-    return {"masked_fields": sorted(MASKED), "steps": steps}
+    return {"masked_fields": sorted(MASKED), "placeholders": ["shot"], "steps": steps}
 
 
 def sender(base):
@@ -145,11 +146,17 @@ def sender(base):
 
 
 def stop(proc):
-    """`uv run` starts the server as a child: stop the whole group, not only the wrapper."""
+    """`uv run` starts the server as a child: stop the whole group, not only the wrapper, and
+    wait until it is gone, so the next run does not find the port still busy."""
     try:
         os.killpg(proc.pid, signal.SIGTERM)
     except ProcessLookupError:
-        pass
+        return
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait(timeout=10)
 
 
 def port_is_free(port):
@@ -168,16 +175,22 @@ def spawn(port, mutant):
     target = "seqfuzz_mutants:app" if mutant else "app.main:app"
     if mutant:
         env["SEQFUZZ_MUTANT"] = mutant
-    proc = subprocess.Popen(["uv", "run", "uvicorn", target, "--port", str(port), "--log-level", "warning", "--app-dir", str(HERE) if mutant else "."],
-                            cwd=BACKEND, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, start_new_session=True)
+    # the server's output goes to a file: an unread pipe would block the server once it fills up
+    log_path = Path(tmp) / "server.log"
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen(["uv", "run", "uvicorn", target, "--port", str(port), "--log-level", "warning", "--app-dir", str(HERE) if mutant else "."],
+                                cwd=BACKEND, env=env, stdout=log, stderr=log, start_new_session=True)
     for _ in range(100):
+        if proc.poll() is not None:  # it died: no point waiting
+            break
         try:
             if httpx.get(f"http://127.0.0.1:{port}/health", timeout=2).status_code == 200:
                 return proc
         except httpx.HTTPError:
-            time.sleep(0.3)
+            pass
+        time.sleep(0.3)
     stop(proc)
-    raise SystemExit(f"server on {port} did not start: {proc.stderr.read().decode()[-500:]}")
+    raise SystemExit(f"server on {port} did not start; its log ({log_path}) ends:\n{log_path.read_text()[-600:]}")
 
 
 def main() -> int:
@@ -192,6 +205,10 @@ def main() -> int:
     ap.add_argument("--findings", default=str(HERE / "fuzz" / "work" / "seqfuzz"))
     args = ap.parse_args()
 
+    if args.mutant and not args.spawn_python_pair:
+        raise SystemExit("--mutant only applies to the server that --spawn-python-pair starts")
+    if not args.spawn_python_pair and not (args.a and args.b):
+        raise SystemExit("give --a and --b (two server addresses) or --spawn-python-pair")
     procs = []
     if args.spawn_python_pair:
         try:
@@ -203,7 +220,7 @@ def main() -> int:
             raise
         args.a, args.b = "http://127.0.0.1:8021", "http://127.0.0.1:8022"
     for url in (args.a, args.b):
-        if url and ":8000" in url:
+        if urlparse(url).port == 8000:
             raise SystemExit("refusing port 8000: that is the real app")
     send_a, send_b = sender(args.a), sender(args.b)
     rng = random.Random(args.seed)

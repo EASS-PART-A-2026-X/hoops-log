@@ -3,7 +3,7 @@
 Ladder step 2. Two kinds of fuzzing, both comparing the Python backend (the reference) with the Rust port:
 
 1. **Function fuzzing with Crossfuzz** (`court.toml`, `hypot.toml`, `text.toml`): the same bytes go to a Python target
-   (`py/*.py`, calling the real backend code) and a Rust target (`rust/fuzz-targets/src/bin/*.rs`, calling `hoops_core`).
+   (`py/*.py`: the backend's own functions; the `hypot` target compares CPython's `math.hypot`, the function `court.py` calls, with the Rust port of it) and a Rust target (`rust/fuzz-targets/src/bin/*.rs`, calling `hoops_core`).
    Crossfuzz mutates the bytes, guided by the code coverage of both sides, and saves any input on which the two
    outputs differ. Outputs are compared byte for byte.
 2. **Request-sequence fuzzing** (`../seqfuzz.py`): a random conversation with the HTTP API (sign-ups, logins, shot
@@ -34,6 +34,13 @@ cd .. && .venv/bin/python seqfuzz.py --spawn-python-pair --mutant zone --sequenc
 `crossfuzz` is the prebuilt release binary (checksum checked) in `~/.local/bin`. Findings and corpora go to
 `work/` (not committed). The sequence fuzzer starts two throwaway servers on ports 8021 and 8022 with temporary
 databases and raised rate limits, and refuses port 8000.
+
+## Supply chain
+
+`crossfuzz` comes from three places: the prebuilt coordinator binary (GitHub release, checksum checked), the PyPI
+harness (pinned in `../requirements.txt`) and the crates.io harness (pinned `=0.0.1`, checksum in `Cargo.lock`). All
+three are by the same author; the crate is very new and little used (28 downloads when checked). They run only on a
+developer machine, never in the app or its CI. Check them again before upgrading.
 
 ## Things the first runs taught (see ../../VERIFICATION.md for results)
 

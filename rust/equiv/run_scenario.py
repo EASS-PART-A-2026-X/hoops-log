@@ -23,18 +23,23 @@ def load(name: str) -> dict:
     return json.loads((HERE / "scenarios" / f"{name}.json").read_text())
 
 
-def build_request(step: dict, tokens: dict[str, str]) -> dict:
+def build_request(step: dict, tokens: dict[str, str], placeholders=(), strict: bool = True) -> dict:
     kwargs: dict = {}
     headers: dict[str, str] = {}
     if "auth" in step:
-        # a login that failed earlier has no token: send a token that cannot exist
-        headers["Authorization"] = f"Bearer {tokens.get(step['auth'], 'no-such-login')}"
+        if step["auth"] in tokens:
+            headers["Authorization"] = f"Bearer {tokens[step['auth']]}"
+        elif strict:
+            raise SystemExit(f"step '{step['name']}': no saved login called '{step['auth']}'")
+        else:  # a fuzzed login that failed earlier has no token: send one that cannot exist
+            headers["Authorization"] = "Bearer no-such-login"
     if "auth_raw" in step:
         headers["Authorization"] = f"Bearer {step['auth_raw']}"
     path = step["path"] + "a" * step.get("query_pad", 0)
     for var, value in tokens.items():  # `{shot}` etc.: a value saved by an earlier step
         path = path.replace("{" + var + "}", str(value))
-    path = path.replace("{shot}", "0")  # nothing saved yet
+    for var in placeholders:  # declared in the scenario ("placeholders"): "0" until something is saved
+        path = path.replace("{" + var + "}", "0")
     if "json" in step:
         body = dict(step["json"])
         if "note_pad" in step:
@@ -61,7 +66,7 @@ def run(send, scenario: dict, strict: bool = True) -> list[dict]:
     results = []
     fields = set(scenario["masked_fields"])
     for step in scenario["steps"]:
-        resp = send(build_request(step, tokens))
+        resp = send(build_request(step, tokens, scenario.get("placeholders", ()), strict))
         ctype = resp.headers.get("content-type", "").split(";")[0]
         if ctype == "application/json" and resp.content:
             body = resp.json()
@@ -70,7 +75,7 @@ def run(send, scenario: dict, strict: bool = True) -> list[dict]:
                     continue  # a failed login has no token: normal in a fuzzed conversation
                 if key not in body:
                     raise SystemExit(f"step '{step['name']}': no '{key}' in {resp.status_code} {body}")
-                tokens[var] = str(body[key]) if key == "id" else body[key]
+                tokens[var] = str(body[key])  # tokens and ids are both used as text
             body = mask(body, fields | set(step.get("mask", [])))
         else:
             body = resp.text

@@ -14,3 +14,4 @@ rust/target/
 rust/equiv/fuzz/work/
 rust/equiv/fuzz/work-*.log
 rust/equiv/fuzz/run_real.out
+rust/equiv/fuzz/.status-*
