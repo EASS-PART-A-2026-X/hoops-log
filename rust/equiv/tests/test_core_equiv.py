@@ -216,10 +216,10 @@ def test_hypot_subnormals(a, b):
     assert rs.py_hypot(b, a) == math.hypot(b, a)
 
 
-def test_hypot_subnormal_branch_is_reached():
-    # guard against the generator drifting back out of the subnormal range
-    assert 5e-324 < sys.float_info.min / 2 < sys.float_info.min
+def test_hypot_smallest_subnormals():
+    # the extreme corner, fixed: the smallest subnormal alone and with itself
     assert rs.py_hypot(5e-324, 5e-324) == math.hypot(5e-324, 5e-324) != 0.0
+    assert rs.py_hypot(5e-324, 0.0) == math.hypot(5e-324, 0.0) == 5e-324
 
 
 # --- every code point, one by one: pins the Unicode table versions of the Rust crates ---------
@@ -237,4 +237,8 @@ def test_every_code_point_agrees():
         assert rs.username_key(one) == cps(py_username_key(s)), hex(cp)
         assert rs.py_strip(one) == cps(s.strip()), hex(cp)
         marked = [0x301, cp]  # a combining mark first: NFKC may reorder or compose
-        assert rs.username_key(marked) == cps(py_username_key(text_of(marked))), hex(cp)
+        ms = text_of(marked)
+        assert rs.printable_text(marked) == py_text_error(ms), hex(cp)
+        assert rs.casefold(marked) == cps(ms.casefold()), hex(cp)
+        assert rs.username_key(marked) == cps(py_username_key(ms)), hex(cp)
+        assert rs.py_strip(marked) == cps(ms.strip()), hex(cp)
