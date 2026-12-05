@@ -127,6 +127,10 @@ def main() -> int:
     mode, *rest = sys.argv[1:]
     if mode == "url":
         base, name = rest
+        from urllib.parse import urlparse
+
+        if urlparse(base).port == 8000:
+            raise SystemExit("refusing port 8000: that is the real app (this runner registers accounts and creates shots)")
         send = url_sender(base)
     else:
         (name,) = rest

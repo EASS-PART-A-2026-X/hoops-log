@@ -117,8 +117,14 @@ mod tests {
 
 /// Python's `repr(float)` (and so what `json.dumps` writes): the shortest text that reads back as
 /// the same number, in fixed notation for exponents from -4 to 15 and scientific (`1e-05`) beyond.
-/// NaN and infinity have no JSON form and are not handled here.
+/// NaN and infinity read `nan`, `inf`, `-inf` as in Python (they have no JSON form: see `out.rs`).
 pub fn repr(f: f64) -> String {
+    if f.is_nan() {
+        return "nan".into();
+    }
+    if f.is_infinite() {
+        return if f > 0.0 { "inf".into() } else { "-inf".into() };
+    }
     if f == 0.0 {
         return if f.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
     }

@@ -111,14 +111,25 @@ fn database_path(url: &str) -> Result<String, String> {
         return Ok(":memory:".into());
     }
     let file_name = path.replace('\\', "/").rsplit('/').next().unwrap_or("").to_string();
-    if file_name == "app.db" {
-        return Err(format!("refusing '{path}': a file named app.db is the Python backend's database. Use another name (default: ./data/rust-app.db)."));
+    if file_name.eq_ignore_ascii_case("app.db") || path.starts_with("file:") {
+        return Err(format!("refusing '{path}': a file named app.db (any capitals) is the Python backend's database, and file: addresses are not accepted. Use another name (default: ./data/rust-app.db)."));
     }
     Ok(path.to_string())
 }
 
-#[tokio::main]
-async fn main() {
+/// Threads get a 64 MB stack: a JSON document nested 5,000 levels deep (the limit) needs about 8 MB of it.
+const THREAD_STACK: usize = 64 << 20;
+
+fn main() {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(THREAD_STACK)
+        .build()
+        .expect("can start the runtime")
+        .block_on(run());
+}
+
+async fn run() {
     let args: Vec<String> = std::env::args().collect();
     let arg = |name: &str, default: &str| -> String {
         args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| default.to_string())
@@ -135,6 +146,13 @@ async fn main() {
         std::process::exit(2);
     });
     if path != ":memory:" {
+        // a link with another name that leads to app.db is caught here, once the real file name is known
+        if let Ok(real) = std::fs::canonicalize(&path) {
+            if real.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("app.db")) {
+                eprintln!("refusing '{path}': it leads to {}, the Python backend's database", real.display());
+                std::process::exit(2);
+            }
+        }
         if let Some(dir) = std::path::Path::new(&path).parent().filter(|d| !d.as_os_str().is_empty()) {
             std::fs::create_dir_all(dir).expect("can create the database folder");
         }
@@ -188,6 +206,9 @@ mod tests {
         assert_eq!(database_path("sqlite:///:memory:").unwrap(), ":memory:");
         // the Python backend's database, however it is spelled
         for bad in ["sqlite:///app.db", "sqlite:///./app.db", "sqlite:///./data/app.db", "sqlite:////home/u/backend/data/app.db", "sqlite:///data\\app.db"] {
+            assert!(database_path(bad).is_err(), "{bad} must be refused");
+        }
+        for bad in ["sqlite:///App.DB", "sqlite:///data/APP.db", "sqlite:///file:app.db?mode=rw", "sqlite:///file:other.db"] {
             assert!(database_path(bad).is_err(), "{bad} must be refused");
         }
         assert!(database_path("postgresql://x/y").is_err());

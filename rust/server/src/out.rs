@@ -47,7 +47,9 @@ impl J {
             J::Null => out.push_str("null"),
             J::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             J::Int(n) => out.push_str(&n.to_string()),
-            // NaN and infinity cannot be written as JSON (the backend refuses too); never produced
+            // NaN and infinity have no JSON form (Python's encoder refuses them): they never come from the
+            // range-checked fields, but a damaged stored value must not break an answer, so it reads null
+            J::Float(f) if !f.is_finite() => out.push_str("null"),
             J::Float(f) => out.push_str(&pyfloat::repr(*f)),
             J::Str(t) => write_str(out, t),
             J::Arr(items) => {

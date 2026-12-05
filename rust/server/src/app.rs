@@ -89,6 +89,20 @@ enum Route {
 }
 
 /// The route a path belongs to, the methods it answers, and the `{shot_id}` text if it has one.
+/// A path written so it is safe in a `Location` header: letters, digits and `-._~/` as they are, every other
+/// byte as `%XX` (the request path arrives already decoded).
+fn encode_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    for b in path.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 fn find(path: &str) -> Option<(Route, &'static [&'static str], Option<String>)> {
     let fixed: [(&str, Route, &[&str]); 11] = [
         ("/health", Route::Health, &["GET"]),
@@ -160,7 +174,7 @@ fn route(app: &App, req: &Req) -> R<Resp> {
             if find(&toggled).is_some() {
                 let host = req.header("host").unwrap_or("localhost");
                 let query = if req.raw_query.is_empty() { String::new() } else { format!("?{}", req.raw_query) };
-                return Ok(Resp::empty(307).with_header("Location", format!("http://{host}{toggled}{query}")));
+                return Ok(Resp::empty(307).with_header("Location", format!("http://{host}{}{query}", encode_path(&toggled))));
             }
         }
         return Err(detail(404, "Not Found"));
@@ -217,7 +231,7 @@ fn read_body(req: &Req) -> R<Body> {
     let cps = pyjson::decode_utf8(&req.body).map_err(|_| generic())?;
     match pyjson::parse(&cps) {
         Ok(v) => Ok(Body::Json(v)),
-        Err(e) if e.msg == pyjson::RECURSION => Err(generic()),
+        Err(e) if e.msg == pyjson::RECURSION || e.msg == pyjson::INT_LIMIT => Err(generic()),
         Err(e) => Err(unprocessable(&[VErr::new("json_invalid", vec![s("body"), J::Int(e.pos as i64)], obj([])).with_msg("JSON decode error")])),
     }
 }
@@ -473,6 +487,8 @@ fn update_shot(app: &App, req: &Req, id_text: &str) -> R<Resp> {
     // read, change and write under ONE lock, so two PATCHes (or a PATCH and a DELETE) cannot interleave
     let conn = locked(&app.conn);
     let mut shot = owned_shot_in(&conn, &user, id)?;
+    #[cfg(test)]
+    tests::pause_between_read_and_write();
     if let Some(x) = upd.x {
         shot.x = x;
     }
@@ -533,6 +549,16 @@ fn chart_svg(app: &App, req: &Req) -> R<Resp> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// Set by the race test: PATCH then waits between reading and writing, so a missing lock shows up every time.
+    static SLOW_PATCH: AtomicBool = AtomicBool::new(false);
+
+    pub fn pause_between_read_and_write() {
+        if SLOW_PATCH.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_micros(500));
+        }
+    }
 
     fn app() -> App {
         let conn = db::open(":memory:").unwrap();
@@ -654,7 +680,8 @@ mod tests {
 
     #[test]
     fn two_patches_at_once_do_not_undo_each_other() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::atomic::AtomicUsize;
+        SLOW_PATCH.store(true, Ordering::SeqCst);
         let a = app();
         let t = register(&a, "ana");
         handle(&a, &req("POST", "/shots", Some(&t), Some(r#"{"x":1,"y":1,"made":true}"#)));
@@ -684,6 +711,21 @@ mod tests {
                 }
             });
         });
+        SLOW_PATCH.store(false, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn the_redirect_location_is_safe_to_send() {
+        let a = app();
+        // the path arrives decoded: a newline in it must not reach the header as it is
+        let resp = handle(&a, &req("GET", "/shots/\n/", None, None));
+        assert_eq!(resp.status, 307);
+        assert!(resp.headers.iter().any(|(k, v)| k == "Location" && v == "http://localhost/shots/%0A"));
+        let mut r = req("GET", "/health/", None, None);
+        r.headers.insert("host".into(), "example.org:8031".into());
+        let resp = handle(&a, &r);
+        assert!(resp.headers.iter().any(|(k, v)| k == "Location" && v == "http://example.org:8031/health"));
+        assert_eq!(encode_path("/a b/é\n"), "/a%20b/%C3%A9%0A");
     }
 
     #[test]

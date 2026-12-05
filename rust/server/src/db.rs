@@ -22,7 +22,9 @@ pub struct ShotRow {
 }
 
 pub fn open(path: &str) -> rusqlite::Result<Connection> {
-    let conn = if path == ":memory:" { Connection::open_in_memory()? } else { Connection::open(path)? };
+    // no URI mode: the address is a plain file name, never a `file:` address with options
+    let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_CREATE | rusqlite::OpenFlags::SQLITE_OPEN_FULL_MUTEX;
+    let conn = if path == ":memory:" { Connection::open_in_memory()? } else { Connection::open_with_flags(path, flags)? };
     conn.execute_batch(
         "PRAGMA journal_mode = WAL;
          CREATE TABLE IF NOT EXISTS account (

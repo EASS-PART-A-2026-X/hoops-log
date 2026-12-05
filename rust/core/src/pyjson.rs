@@ -39,10 +39,17 @@ struct Scanner<'a> {
     depth: std::cell::Cell<usize>,
 }
 
-/// Python gives up on very deep nesting with a RecursionError (the server answers 400 for it); the
-/// exact depth depends on the interpreter, so this is only a stand-in that keeps the stack safe.
-pub const MAX_DEPTH: usize = 900;
+/// Python gives up on very deep nesting with a RecursionError (the server answers 400 for it), but only at
+/// 65,172 levels (CPython 3.14.8 on this machine: `json.loads('[' * n + ']' * n)`). Going that deep takes this
+/// parser about 100 MB of stack, so a 130-byte request could make a thread touch that much memory. The limit
+/// here is lower on purpose: 5,000 levels need about 8 MB, and the server's threads have 64 MB. A difference,
+/// documented in the server README: documents nested between 5,001 and 65,172 levels are refused here.
+pub const MAX_DEPTH: usize = 5_000;
 pub const RECURSION: &str = "RecursionError";
+/// Python refuses to turn an integer of more than 4300 digits into a number (`sys.int_info.default_max_str_digits`):
+/// `json.loads` raises ValueError (not JSONDecodeError), which FastAPI answers with its generic 400.
+pub const INT_LIMIT: &str = "ValueError";
+const MAX_INT_DIGITS: usize = 4300;
 
 const WS: [u32; 4] = [0x20, 0x09, 0x0A, 0x0D];
 
@@ -82,12 +89,12 @@ impl Scanner<'_> {
             Some('N') if self.starts_with(idx, "NaN") => Ok(Some((Value::Float(f64::NAN), idx + 3))),
             Some('I') if self.starts_with(idx, "Infinity") => Ok(Some((Value::Float(f64::INFINITY), idx + 8))),
             Some('-') if self.starts_with(idx, "-Infinity") => Ok(Some((Value::Float(f64::NEG_INFINITY), idx + 9))),
-            _ => Ok(self.number(idx)),
+            _ => self.number(idx),
         }
     }
 
     /// `-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][-+]?[0-9]+)?`
-    fn number(&self, idx: usize) -> Option<(Value, usize)> {
+    fn number(&self, idx: usize) -> Result<Option<(Value, usize)>, ParseError> {
         let digit = |i: usize| self.at(i).is_some_and(|c| (0x30..=0x39).contains(&c));
         let mut i = idx;
         if self.at(i) == Some('-' as u32) {
@@ -100,7 +107,7 @@ impl Scanner<'_> {
                 i += 1;
             }
         } else {
-            return None;
+            return Ok(None);
         }
         let int_end = i;
         let mut is_float = false;
@@ -126,15 +133,18 @@ impl Scanner<'_> {
         }
         let text: String = self.s[idx..i].iter().map(|&c| char::from_u32(c).unwrap()).collect();
         if is_float {
-            return Some((Value::Float(text.parse::<f64>().unwrap_or(f64::NAN)), i));
+            return Ok(Some((Value::Float(text.parse::<f64>().unwrap_or(f64::NAN)), i)));
         }
         let digits = &text[..];
+        if digits.trim_start_matches('-').len() > MAX_INT_DIGITS {
+            return Err(ParseError { msg: INT_LIMIT.to_string(), pos: 0 });
+        }
         let value = match digits.parse::<i128>() {
             Ok(n) => Value::Int(n),
             Err(_) => Value::BigInt(digits.to_string()),
         };
         let _ = int_end;
-        Some((value, i))
+        Ok(Some((value, i)))
     }
 
     /// `scanstring_unicode` of `_json.c` (strict): `end` is the index just after the opening quote.
@@ -218,6 +228,9 @@ impl Scanner<'_> {
     /// `_parse_object_unicode`: `idx` is just after the `{`.
     fn object(&self, mut idx: usize) -> Result<(Value, usize), ParseError> {
         let mut pairs: Vec<(Vec<u32>, Value)> = Vec::new();
+        // where each key already is, so a repeated key is found at once (a scan per key made a body of
+        // 300,000 keys take minutes)
+        let mut index: std::collections::HashMap<Vec<u32>, usize> = std::collections::HashMap::new();
         idx = self.skip_ws(idx);
         if self.at(idx) != Some('}' as u32) {
             loop {
@@ -233,9 +246,12 @@ impl Scanner<'_> {
                 let Some((value, next)) = self.scan_once(idx)? else {
                     return err("Expecting value", idx);
                 };
-                match pairs.iter_mut().find(|(k, _)| *k == key) {
-                    Some(slot) => slot.1 = value,
-                    None => pairs.push((key, value)),
+                match index.get(&key) {
+                    Some(&at) => pairs[at].1 = value,
+                    None => {
+                        index.insert(key.clone(), pairs.len());
+                        pairs.push((key, value));
+                    }
                 }
                 idx = self.skip_ws(next);
                 if self.at(idx) == Some('}' as u32) {
@@ -375,11 +391,77 @@ mod tests {
     }
 
     #[test]
+    fn a_huge_object_parses_in_linear_time() {
+        // 300,000 different short keys (about 3.9 MB): with a scan per key this took minutes
+        let mut text = String::from("{");
+        for i in 0..300_000 {
+            if i > 0 {
+                text.push(',');
+            }
+            text.push_str(&format!("\"{i}\":0"));
+        }
+        text.push('}');
+        let started = std::time::Instant::now();
+        let v = parse(&cps(&text)).unwrap();
+        assert!(started.elapsed().as_secs_f64() < 5.0, "parsing took {:?}", started.elapsed());
+        match v {
+            Value::Object(o) => assert_eq!(o.len(), 300_000),
+            _ => panic!(),
+        }
+        // a repeated key keeps its first place and its last value
+        let v = parse(&cps(r#"{"a":1,"b":2,"a":3}"#)).unwrap();
+        assert_eq!(canonical(&v), "{s61:i3,s62:i2}");
+    }
+
+    #[test]
+    fn integers_of_more_than_4300_digits_are_python_value_errors() {
+        let ok = format!("[{}]", "9".repeat(4300));
+        assert!(parse(&cps(&ok)).is_ok());
+        let too_long = format!("[{}]", "9".repeat(4301));
+        assert_eq!(parse(&cps(&too_long)).unwrap_err().msg, INT_LIMIT);
+        let negative = format!("-{}", "9".repeat(4301));
+        assert_eq!(parse(&cps(&negative)).unwrap_err().msg, INT_LIMIT);
+        // a float of any length is fine
+        assert!(parse(&cps(&format!("{}.5", "9".repeat(5000)))).is_ok());
+    }
+
+    /// Parse (and drop) a document on a thread with `stack` bytes, returning whether it parsed.
+    fn parse_deep(depth: usize, stack: usize) -> bool {
+        std::thread::Builder::new()
+            .stack_size(stack)
+            .spawn(move || {
+                let text = format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+                parse(&cps(&text)).is_ok()
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    #[test]
     fn deep_nesting_is_refused_not_a_stack_overflow() {
-        let deep = "[".repeat(100_000);
-        let e = parse(&cps(&deep)).unwrap_err();
-        assert_eq!(e.msg, RECURSION);
+        const SERVER_STACK: usize = 64 << 20; // what main.rs gives the server's threads
+        // Python's own limit (3.14.8 here): that deep is fine, one more is a RecursionError
+        assert!(parse_deep(MAX_DEPTH, SERVER_STACK));
+        // the refusal comes only after the parser has gone that deep, so it also needs the big stack
+        let refused = std::thread::Builder::new()
+            .stack_size(SERVER_STACK)
+            .spawn(|| {
+                let deep = "[".repeat(100_000);
+                parse(&cps(&deep)).unwrap_err().msg
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        assert_eq!(refused, RECURSION);
         let ok = format!("{}1{}", "[".repeat(100), "]".repeat(100));
         assert!(parse(&cps(&ok)).is_ok());
+    }
+
+    #[test]
+    #[ignore = "measuring aid: MIB=8 cargo test -p hoops_core --lib stack_needed -- --ignored"]
+    fn stack_needed_for_the_deepest_parse() {
+        let mib: usize = std::env::var("MIB").expect("set MIB").parse().unwrap();
+        assert!(parse_deep(MAX_DEPTH, mib << 20));
     }
 }

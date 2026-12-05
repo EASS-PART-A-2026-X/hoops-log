@@ -125,6 +125,9 @@ impl RateLimiter {
             self.forget_old_keys(now);
         }
         if !self.hits.contains_key(key) {
+            if self.order.len() >= 2 * MAX_KEYS {
+                self.order.retain(|k| self.hits.contains_key(k)); // keep the list from growing without end
+            }
             self.order.push_back(key.to_string());
         }
         self.hits.entry(key.to_string()).or_default().push_back(now);
@@ -132,9 +135,8 @@ impl RateLimiter {
     }
 
     pub fn clear(&mut self, key: &str) {
-        if self.hits.remove(key).is_some() {
-            self.order.retain(|k| k != key);
-        }
+        // the key stays in `order` until the next cleaning: forgetting it there costs a walk of the list
+        self.hits.remove(key);
     }
 
     /// Drop keys with no recent hits, then the oldest keys while the table is still full.
@@ -151,7 +153,7 @@ impl RateLimiter {
         while self.hits.len() >= MAX_KEYS {
             match self.order.pop_front() {
                 Some(oldest) => {
-                    self.hits.remove(&oldest);
+                    self.hits.remove(&oldest); // a key already cleared is simply not there
                 }
                 None => break,
             }
@@ -212,6 +214,16 @@ mod tests {
         assert!(l.hit_at("a", 1.0).is_some());
         l.clear("a");
         assert_eq!(l.hit_at("a", 2.0), None);
+    }
+
+    #[test]
+    fn logging_in_and_out_again_and_again_does_not_grow_the_list_without_end() {
+        let mut l = RateLimiter::new(5, 60.0);
+        for i in 0..(5 * MAX_KEYS) {
+            l.hit_at("a", i as f64 * 0.0001);
+            l.clear("a");
+        }
+        assert!(l.order.len() <= 2 * MAX_KEYS + 1, "the order list has {} entries", l.order.len());
     }
 
     #[test]

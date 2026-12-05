@@ -101,12 +101,12 @@ crate, each against the real Python library with Hypothesis (`rust/equiv/tests/`
 
 | Claim | Evidence | Level |
 |---|---|---|
-| `pyjson` reads JSON exactly as `json.loads`: same value, or the same error message and character position (including `NaN`, lone surrogates, repeated keys, big integers, Python 3.14's trailing-comma errors) | `test_pyjson_equiv.py`: valid, broken and random JSON-looking text; the scanner was ported from the CPython 3.14 source (`_json.c`) after a first version from memory failed | evidence (sampled) |
+| `pyjson` reads JSON exactly as `json.loads`: same value, or the same error message and character position (including `NaN`, lone surrogates, repeated keys, big integers, Python 3.14's trailing-comma errors) | `test_pyjson_equiv.py`: valid, broken and random JSON-looking text; the scanner was ported from the CPython 3.14 source (`_json.c`) after a first version from memory failed; also the 4,300-digit integer rule; documents nested deeper than 5,000 levels are refused (Python accepts about 65,000) | evidence (sampled) |
 | Float, bool, date, integer-in-text and note checks give the same value or the same pydantic error type as the real models | `test_validate_equiv.py`: 8 properties, JSON documents plus number-like, bool-like and date-like text | evidence (sampled), with the exceptions below |
 | Email check is a subset of `EmailStr` | same file, email-like text | evidence (sampled), documented subset |
 | `repr` of a float is Python's `repr` (so `json.dumps`) | same file | evidence (sampled) |
 | The Rust server answers the golden scenario like the Python backend | 49 of 49 steps (validation errors compared by type and location) | evidence (49 requests) |
-| Random conversations give the same answers on both servers | 400 conversations, **16,400 steps, 0 differences** (seed 11, 18 minutes); 40 conversations earlier; the chat routes are left out | evidence (sampled) |
+| Random conversations give the same answers on both servers | 400 conversations, **16,400 steps, 0 differences** (seed 11, 18 minutes, before the new request kinds below); then 100 conversations (4,100 steps) with them; the chat routes are left out | evidence (sampled) |
 | Demo shots equal the Python generator's | `make_demo_data.py --check` (the Rust side serves the 150 shots as fixed data) | exact for the fixed seed |
 
 ### Planted bugs in the Rust server (2026-12-05)
@@ -126,6 +126,29 @@ run, was a real difference (FastAPI treats it as a missing body) and is fixed.
    strings). All of it was found by probing and then checked by Hypothesis.
 3. FastAPI reads a body before it checks the login, treats JSON `null` as no body, and answers 204 with the
    content type of JSON; all copied.
+
+### Found by the review of the Rust server (cold review of the server code, then a verifier who also read the core crate)
+
+Fixed, each with a test: the trailing-slash redirect lost the query string; two PATCHes could undo each other (read, change
+and write now happen under one lock, and a test pauses between the read and the write: it fails every time on the old split-lock
+code and passes every time on the new); a panicking request could poison a lock and break every later one; the rate limiter's
+cleanup was quadratic and had no tests; the database-address guard now also refuses other capitals, `file:` addresses and a
+link that leads to `app.db`; and four things the verifier found by reading closely:
+
+1. **A request could hang the server.** Reading a JSON object looked up each key by scanning all earlier keys: a 3.9 MB body of
+   300,000 keys kept a thread at full CPU for minutes, and it needs no login. Now a dictionary index: the same body takes 0.6 s
+   (a test builds it).
+2. **Integers of more than 4,300 digits.** Python's `json.loads` raises ValueError for them (FastAPI answers 400); Rust accepted them.
+   Fixed, and tested up to 5,000 digits.
+3. **The gate script could not fail** (`| tail` hid the exit code of the checkers). It now writes each checker's output to a file and
+   fails on any difference; checked by planting a difference (exit 1, "GATE FAILED").
+4. **Deep nesting.** Python accepts about 65,000 levels; the first Rust limit was 900 and the fuzzer's new 950-level request found the
+   difference at once. Matching Python needs about 100 MB of stack per request (about 1.5 KB a level), which a 130-byte request could
+   trigger, so the limit is 5,000 levels on 64 MB thread stacks, and the difference is documented.
+
+The fuzzer also learned new requests it had never sent (duplicate keys, 4,300-digit numbers, 950-level nesting, slash redirects with a
+query, odd `limit` values) and refuses to start a stale binary; after these fixes 250 conversations with them (seed 31, the one that found the nesting difference: 100 conversations, 4,100 steps;
+seed 41: 150 conversations, 6,150 steps) showed no difference.
 
 ### Limits
 

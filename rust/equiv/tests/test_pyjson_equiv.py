@@ -39,6 +39,9 @@ def py_loads(text: str):
         return ("ok", canon(json.loads(text)), 0)
     except json.JSONDecodeError as e:
         return ("err", e.msg, e.pos)
+    except ValueError:
+        # an integer of more than 4300 digits: not a JSONDecodeError, FastAPI answers its generic 400
+        return ("err", "ValueError", 0)
 
 
 def rust_loads(text: str):
@@ -97,6 +100,14 @@ def test_broken_documents(text):
 @given(NOISE)
 def test_random_json_looking_text(text):
     assert rust_loads(text) == py_loads(text)
+
+
+@PROFILE
+@given(st.integers(4290, 4310), st.booleans())
+def test_integers_near_the_4300_digit_limit(digits, negative):
+    text = ("-" if negative else "") + "9" * digits
+    assert rust_loads(text) == py_loads(text)
+    assert rust_loads(f"[{text}, 1.5]") == py_loads(f"[{text}, 1.5]")
 
 
 def test_known_cases():
