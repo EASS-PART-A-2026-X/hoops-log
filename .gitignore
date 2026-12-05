@@ -8,3 +8,6 @@ data/
 
 # private deploy values (secrets)
 render-values.local.txt
+
+# Rust build output
+rust/target/
