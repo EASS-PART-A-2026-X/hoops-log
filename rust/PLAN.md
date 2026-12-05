@@ -1,6 +1,6 @@
 # Rust port with cross-language equivalence checks: plan
 
-Status: PLAN ONLY (nothing built yet). Nothing outside `rust/` changes. The Python backend, AI service and
+Status: phase 0 done (see the end of this file); phases 1-8 not started. Nothing outside `rust/` changes. The Python backend, AI service and
 TypeScript frontend stay as they are and stay the **reference**.
 
 ## Question
@@ -132,3 +132,17 @@ assumption, not a proof. Gate: `lake build` green.
 Never touch port 8000 or real data; throwaway backends only. No AI attribution lines. No links to other repos in
 PR or commit text. Test in a real browser before saying a UI works. This work must not delay the EX3 deliverables
 (evals, `v1.0.0`, video; due 11 Jan 2027).
+
+## Phase 0 result (2026-12-05)
+
+Done: Rust 1.100 installed for the user only (rustup, minimal profile). The machine has no C compiler, no libc
+development files and no sudo, so the linker is Zig (`ziglang` Python package in `~/.local/zig-venv`, wrapper
+`~/.local/bin/zigcc`, wired in `~/.cargo/config.toml`); a test program builds and runs. Reference frozen in
+`rust/equiv/reference/`: `openapi.json` (12 paths, 18 operations, `export_openapi.py`), `court_golden.csv`
+(14,773 points covering all 10 zones, edges and one-ulp neighbours, `record_court_golden.py`) and
+`basic_golden.json` (49 HTTP steps from `scenarios/basic.json`, `run_scenario.py`). Gates: the golden files replay
+green against Python (`replay_court_golden.py`: 14773/14773; `run_scenario.py check basic`: 49/49). The shared
+input domain is written down in `rust/equiv/domain.md`, including the traps and the decisions still open.
+Not yet installed (installed in the phase that needs them): Kani (phase 4), Hypothesis, CrossHair, Z3, Crossfuzz,
+Lean (phases 1, 2, 4, 5, 8). Findings while recording: `chart.svg`, `demo/shots` and `/chat` need a login; a null
+in a PATCH is ignored (200); the demo's dates move with today's date.

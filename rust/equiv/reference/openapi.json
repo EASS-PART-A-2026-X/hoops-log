@@ -1,0 +1,1357 @@
+{
+  "components": {
+    "schemas": {
+      "ChatReply": {
+        "properties": {
+          "model": {
+            "maxLength": 100,
+            "title": "Model",
+            "type": "string"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/ProposedShot"
+            },
+            "maxItems": 20,
+            "title": "Proposals",
+            "type": "array"
+          },
+          "reply": {
+            "maxLength": 1500,
+            "minLength": 1,
+            "title": "Reply",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reply",
+          "proposals",
+          "model"
+        ],
+        "title": "ChatReply",
+        "type": "object"
+      },
+      "ChatRequest": {
+        "additionalProperties": false,
+        "description": "POST body: the conversation so far (the last message is the player's), the\nnumbers the app computed, and the player's date for \"today\".",
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ChatTurn"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Messages",
+            "type": "array"
+          },
+          "stats": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StatsSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "today": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Today"
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "title": "ChatRequest",
+        "type": "object"
+      },
+      "ChatStatus": {
+        "description": "Is Deni's AI helper there right now? The app shows the manual add form if not.",
+        "properties": {
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "available"
+        ],
+        "title": "ChatStatus",
+        "type": "object"
+      },
+      "ChatTurn": {
+        "additionalProperties": false,
+        "description": "One message of the conversation.",
+        "properties": {
+          "role": {
+            "enum": [
+              "user",
+              "deni"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "text"
+        ],
+        "title": "ChatTurn",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "History": {
+        "properties": {
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryLine"
+            },
+            "title": "Lines",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "title": "History",
+        "type": "object"
+      },
+      "HistoryLine": {
+        "properties": {
+          "role": {
+            "enum": [
+              "user",
+              "deni"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "text"
+        ],
+        "title": "HistoryLine",
+        "type": "object"
+      },
+      "LoginBody": {
+        "additionalProperties": false,
+        "description": "POST /auth/login. `login` is the username or the email.",
+        "properties": {
+          "login": {
+            "maxLength": 254,
+            "minLength": 1,
+            "title": "Login",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          }
+        },
+        "required": [
+          "login",
+          "password"
+        ],
+        "title": "LoginBody",
+        "type": "object"
+      },
+      "ProposedShot": {
+        "description": "A shot the AI found in the chat. NOT saved: the player must confirm it.",
+        "properties": {
+          "game_date": {
+            "format": "date",
+            "title": "Game Date",
+            "type": "string"
+          },
+          "made": {
+            "title": "Made",
+            "type": "boolean"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "quote": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Quote",
+            "type": "string"
+          },
+          "shot_type": {
+            "$ref": "#/components/schemas/ShotType",
+            "readOnly": true
+          },
+          "x": {
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "maximum": 47.0,
+            "minimum": 0.0,
+            "title": "Y",
+            "type": "number"
+          },
+          "zone": {
+            "$ref": "#/components/schemas/Zone",
+            "readOnly": true
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "made",
+          "game_date",
+          "zone",
+          "shot_type"
+        ],
+        "title": "ProposedShot",
+        "type": "object"
+      },
+      "RegisterBody": {
+        "additionalProperties": false,
+        "description": "POST /auth/register. The password has to be typed twice.",
+        "properties": {
+          "email": {
+            "format": "email",
+            "title": "Email",
+            "type": "string"
+          },
+          "password": {
+            "maxLength": 128,
+            "minLength": 10,
+            "title": "Password",
+            "type": "string"
+          },
+          "password_confirm": {
+            "maxLength": 128,
+            "title": "Password Confirm",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "username",
+          "password",
+          "password_confirm"
+        ],
+        "title": "RegisterBody",
+        "type": "object"
+      },
+      "ShotCreate": {
+        "additionalProperties": false,
+        "description": "POST body. Unknown fields (player, owner_id, zone, shot_type...) -> 422.",
+        "properties": {
+          "game_date": {
+            "format": "date",
+            "title": "Game Date",
+            "type": "string"
+          },
+          "made": {
+            "title": "Made",
+            "type": "boolean"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "x": {
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "maximum": 47.0,
+            "minimum": 0.0,
+            "title": "Y",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "made"
+        ],
+        "title": "ShotCreate",
+        "type": "object"
+      },
+      "ShotPublic": {
+        "description": "Response body: always has an id; zone and shot_type are computed from x, y.",
+        "properties": {
+          "game_date": {
+            "format": "date",
+            "title": "Game Date",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "made": {
+            "title": "Made",
+            "type": "boolean"
+          },
+          "note": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Note",
+            "type": "string"
+          },
+          "player": {
+            "maxLength": 50,
+            "minLength": 1,
+            "title": "Player",
+            "type": "string"
+          },
+          "shot_type": {
+            "$ref": "#/components/schemas/ShotType",
+            "readOnly": true
+          },
+          "x": {
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "X",
+            "type": "number"
+          },
+          "y": {
+            "maximum": 47.0,
+            "minimum": 0.0,
+            "title": "Y",
+            "type": "number"
+          },
+          "zone": {
+            "$ref": "#/components/schemas/Zone",
+            "readOnly": true
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "made",
+          "player",
+          "id",
+          "zone",
+          "shot_type"
+        ],
+        "title": "ShotPublic",
+        "type": "object"
+      },
+      "ShotType": {
+        "enum": [
+          "2PT",
+          "3PT"
+        ],
+        "title": "ShotType",
+        "type": "string"
+      },
+      "ShotUpdate": {
+        "additionalProperties": false,
+        "description": "PATCH body: every field optional; send only what changes.",
+        "properties": {
+          "game_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Game Date"
+          },
+          "made": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Made"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "x": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "X"
+          },
+          "y": {
+            "anyOf": [
+              {
+                "maximum": 47.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Y"
+          }
+        },
+        "title": "ShotUpdate",
+        "type": "object"
+      },
+      "StatsSummary": {
+        "additionalProperties": false,
+        "description": "Numbers the app computed from the player's log; the AI may state these and\nnothing else.",
+        "properties": {
+          "attempts": {
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "fg_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fg Pct"
+          },
+          "made": {
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Made",
+            "type": "integer"
+          },
+          "nba_fg": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Nba Fg",
+            "type": "number"
+          },
+          "nba_three": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Nba Three",
+            "type": "number"
+          },
+          "player": {
+            "default": "",
+            "maxLength": 50,
+            "title": "Player",
+            "type": "string"
+          },
+          "three_attempts": {
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Three Attempts",
+            "type": "integer"
+          },
+          "three_made": {
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Three Made",
+            "type": "integer"
+          },
+          "three_pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Three Pct"
+          },
+          "zones": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ZoneStat"
+            },
+            "maxItems": 12,
+            "title": "Zones",
+            "type": "array"
+          }
+        },
+        "required": [
+          "attempts",
+          "made",
+          "three_attempts",
+          "three_made",
+          "nba_fg",
+          "nba_three"
+        ],
+        "title": "StatsSummary",
+        "type": "object"
+      },
+      "TokenResponse": {
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "token_type": {
+            "default": "bearer",
+            "title": "Token Type",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserPublic"
+          }
+        },
+        "required": [
+          "token",
+          "expires_at",
+          "user"
+        ],
+        "title": "TokenResponse",
+        "type": "object"
+      },
+      "UserPublic": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "username"
+        ],
+        "title": "UserPublic",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
+      "Zone": {
+        "enum": [
+          "left_corner_3",
+          "left_wing_3",
+          "top_3",
+          "right_wing_3",
+          "right_corner_3",
+          "left_elbow",
+          "right_elbow",
+          "mid_range",
+          "paint",
+          "restricted_area"
+        ],
+        "title": "Zone",
+        "type": "string"
+      },
+      "ZoneStat": {
+        "additionalProperties": false,
+        "description": "The player's numbers in one zone, with the league's ESTIMATE for it.",
+        "properties": {
+          "attempts": {
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "made": {
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Made",
+            "type": "integer"
+          },
+          "nba_pct": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Nba Pct",
+            "type": "number"
+          },
+          "pct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pct"
+          },
+          "zone": {
+            "maxLength": 40,
+            "minLength": 1,
+            "pattern": "^[a-z0-9_]+$",
+            "title": "Zone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "zone",
+          "attempts",
+          "made",
+          "nba_pct"
+        ],
+        "title": "ZoneStat",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "description": "The token from /auth/login",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Record basketball shots on a half court and read them back.",
+    "title": "Hoops Log API",
+    "version": "0.3.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/auth/login": {
+      "post": {
+        "operationId": "login_auth_login_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoginBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Log in",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "operationId": "logout_auth_logout_post",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "End this login (the token stops working at once)",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/me": {
+      "get": {
+        "operationId": "me_auth_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Who am I",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/auth/register": {
+      "post": {
+        "operationId": "register_auth_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create an account and log in",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/chart.svg": {
+      "get": {
+        "operationId": "chart_chart_svg_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "player",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 50,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Player"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/svg+xml": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Draw the shot chart as an SVG image",
+        "tags": [
+          "chart"
+        ]
+      }
+    },
+    "/chat": {
+      "post": {
+        "description": "Ask the AI service for Deni's reply. It only PROPOSES shots: no shot is saved.\n\nThe player's message and Deni's reply are kept in the logged-in account's saved\nconversation (`/chat/history`), and only when the reply worked.\n\nTo keep a proposed shot, the browser sends it to `POST /shots` like any other shot.",
+        "operationId": "chat_chat_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatReply"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many requests, or the AI model is busy"
+          },
+          "502": {
+            "description": "The AI helper gave no usable answer"
+          },
+          "503": {
+            "description": "The AI helper is not available"
+          },
+          "504": {
+            "description": "The AI helper took too long"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Deni's reply to the player's last message",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/chat/history": {
+      "delete": {
+        "operationId": "start_over_chat_history_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start over: forget the saved conversation of the logged-in account",
+        "tags": [
+          "chat"
+        ]
+      },
+      "get": {
+        "operationId": "get_history_chat_history_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/History"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The saved conversation with Deni of the logged-in account, oldest first",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/chat/status": {
+      "get": {
+        "description": "True only when the AI service answers its health check and has a model set.\n\nThe answer is remembered for a few seconds, so many page loads do not each knock on\nthe AI service. This never fails: any trouble just means `available: false`.",
+        "operationId": "chat_status_chat_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Is the AI helper reachable and set up with a model?",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/demo/shots": {
+      "get": {
+        "description": "Not stored and not anyone's: the same demo for every account, read only.",
+        "operationId": "list_demo_shots_demo_shots_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ShotPublic"
+                  },
+                  "title": "Response List Demo Shots Demo Shots Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "A made-up set of shots to see what a full court looks like",
+        "tags": [
+          "demo"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Health Health Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Check that the API is up",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/shots": {
+      "get": {
+        "operationId": "list_shots_shots_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "maximum": 2147483647,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ShotPublic"
+                  },
+                  "title": "Response List Shots Shots Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List shots, oldest id first",
+        "tags": [
+          "shots"
+        ]
+      },
+      "post": {
+        "operationId": "create_shot_shots_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShotCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShotPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Record a shot",
+        "tags": [
+          "shots"
+        ]
+      }
+    },
+    "/shots/{shot_id}": {
+      "delete": {
+        "operationId": "delete_shot_shots__shot_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shot_id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Shot Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Shot not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete a shot",
+        "tags": [
+          "shots"
+        ]
+      },
+      "get": {
+        "operationId": "get_shot_shots__shot_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shot_id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Shot Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShotPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Shot not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read one shot",
+        "tags": [
+          "shots"
+        ]
+      },
+      "patch": {
+        "operationId": "update_shot_shots__shot_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shot_id",
+            "required": true,
+            "schema": {
+              "maximum": 2147483647,
+              "minimum": 1,
+              "title": "Shot Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ShotUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ShotPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Shot not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change only the fields sent",
+        "tags": [
+          "shots"
+        ]
+      }
+    }
+  }
+}

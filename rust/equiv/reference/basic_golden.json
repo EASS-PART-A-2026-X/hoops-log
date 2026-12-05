@@ -1,0 +1,2418 @@
+[
+ {
+  "body": {
+   "status": "ok"
+  },
+  "content_type": "application/json",
+  "name": "health",
+  "retry_after": null,
+  "status": 200
+ },
+ {
+  "body": {
+   "detail": "Not logged in, or the login has expired"
+  },
+  "content_type": "application/json",
+  "name": "me without login",
+  "retry_after": null,
+  "status": 401
+ },
+ {
+  "body": {
+   "expires_at": "<masked>",
+   "token": "<masked>",
+   "token_type": "bearer",
+   "user": {
+    "email": "ana@example.com",
+    "id": 1,
+    "username": "ana"
+   }
+  },
+  "content_type": "application/json",
+  "name": "register ok",
+  "retry_after": null,
+  "status": 201
+ },
+ {
+  "body": {
+   "detail": {
+    "field": "username",
+    "message": "That username is already used"
+   }
+  },
+  "content_type": "application/json",
+  "name": "register duplicate name",
+  "retry_after": null,
+  "status": 409
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "ctx": {
+      "error": {}
+     },
+     "input": {
+      "email": "bob@example.com",
+      "password": "correct horse battery",
+      "password_confirm": "different horse battery",
+      "username": "bob"
+     },
+     "loc": [
+      "body"
+     ],
+     "msg": "Value error, the two passwords do not match",
+     "type": "value_error"
+    }
+   ]
+  },
+  "content_type": "application/json",
+  "name": "register password mismatch",
+  "retry_after": null,
+  "status": 422
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "ctx": {
+      "min_length": 10
+     },
+     "input": "short",
+     "loc": [
+      "body",
+      "password"
+     ],
+     "msg": "String should have at least 10 characters",
+     "type": "string_too_short"
+    }
+   ]
+  },
+  "content_type": "application/json",
+  "name": "register short password",
+  "retry_after": null,
+  "status": 422
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "input": true,
+     "loc": [
+      "body",
+      "admin"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "type": "extra_forbidden"
+    }
+   ]
+  },
+  "content_type": "application/json",
+  "name": "register unknown field",
+  "retry_after": null,
+  "status": 422
+ },
+ {
+  "body": {
+   "detail": "Wrong username, email or password"
+  },
+  "content_type": "application/json",
+  "name": "login wrong password",
+  "retry_after": null,
+  "status": 401
+ },
+ {
+  "body": {
+   "detail": "Wrong username, email or password"
+  },
+  "content_type": "application/json",
+  "name": "login unknown user",
+  "retry_after": null,
+  "status": 401
+ },
+ {
+  "body": {
+   "expires_at": "<masked>",
+   "token": "<masked>",
+   "token_type": "bearer",
+   "user": {
+    "email": "ana@example.com",
+    "id": 1,
+    "username": "ana"
+   }
+  },
+  "content_type": "application/json",
+  "name": "login by username",
+  "retry_after": null,
+  "status": 200
+ },
+ {
+  "body": {
+   "expires_at": "<masked>",
+   "token": "<masked>",
+   "token_type": "bearer",
+   "user": {
+    "email": "ana@example.com",
+    "id": 1,
+    "username": "ana"
+   }
+  },
+  "content_type": "application/json",
+  "name": "login by email, other capitals",
+  "retry_after": null,
+  "status": 200
+ },
+ {
+  "body": {
+   "email": "ana@example.com",
+   "id": 1,
+   "username": "ana"
+  },
+  "content_type": "application/json",
+  "name": "me",
+  "retry_after": null,
+  "status": 200
+ },
+ {
+  "body": {
+   "detail": "Not logged in, or the login has expired"
+  },
+  "content_type": "application/json",
+  "name": "me bad token",
+  "retry_after": null,
+  "status": 401
+ },
+ {
+  "body": {
+   "detail": "Not logged in, or the login has expired"
+  },
+  "content_type": "application/json",
+  "name": "shots without login",
+  "retry_after": null,
+  "status": 401
+ },
+ {
+  "body": [],
+  "content_type": "application/json",
+  "name": "shots empty",
+  "retry_after": null,
+  "status": 200
+ },
+ {
+  "body": {
+   "game_date": "2026-11-01",
+   "id": 1,
+   "made": true,
+   "note": "layup",
+   "player": "ana",
+   "shot_type": "2PT",
+   "x": 25.0,
+   "y": 6.0,
+   "zone": "restricted_area"
+  },
+  "content_type": "application/json",
+  "name": "add layup",
+  "retry_after": null,
+  "status": 201
+ },
+ {
+  "body": {
+   "game_date": "2026-11-02",
+   "id": 2,
+   "made": false,
+   "note": "",
+   "player": "ana",
+   "shot_type": "3PT",
+   "x": 2.5,
+   "y": 3.0,
+   "zone": "left_corner_3"
+  },
+  "content_type": "application/json",
+  "name": "add corner three",
+  "retry_after": null,
+  "status": 201
+ },
+ {
+  "body": {
+   "game_date": "2026-11-03",
+   "id": 3,
+   "made": true,
+   "note": "",
+   "player": "ana",
+   "shot_type": "2PT",
+   "x": 25.0,
+   "y": 29.0,
+   "zone": "mid_range"
+  },
+  "content_type": "application/json",
+  "name": "add on the arc line",
+  "retry_after": null,
+  "status": 201
+ },
+ {
+  "body": {
+   "game_date": "2026-11-04",
+   "id": 4,
+   "made": true,
+   "note": "",
+   "player": "ana",
+   "shot_type": "2PT",
+   "x": 30.0,
+   "y": 10.0,
+   "zone": "paint"
+  },
+  "content_type": "application/json",
+  "name": "add with coerced strings",
+  "retry_after": null,
+  "status": 201
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "ctx": {
+      "le": 50.0
+     },
+     "input": 51,
+     "loc": [
+      "body",
+      "x"
+     ],
+     "msg": "Input should be less than or equal to 50",
+     "type": "less_than_equal"
+    }
+   ]
+  },
+  "content_type": "application/json",
+  "name": "add x out of range",
+  "retry_after": null,
+  "status": 422
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "ctx": {
+      "ge": 0.0
+     },
+     "input": -0.5,
+     "loc": [
+      "body",
+      "y"
+     ],
+     "msg": "Input should be greater than or equal to 0",
+     "type": "greater_than_equal"
+    }
+   ]
+  },
+  "content_type": "application/json",
+  "name": "add y negative",
+  "retry_after": null,
+  "status": 422
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "input": {
+      "x": 10,
+      "y": 10
+     },
+     "loc": [
+      "body",
+      "made"
+     ],
+     "msg": "Field required",
+     "type": "missing"
+    }
+   ]
+  },
+  "content_type": "application/json",
+  "name": "add missing made",
+  "retry_after": null,
+  "status": 422
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "ctx": {
+      "max_length": 200
+     },
+     "input": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "loc": [
+      "body",
+      "note"
+     ],
+     "msg": "String should have at most 200 characters",
+     "type": "string_too_long"
+    }
+   ]
+  },
+  "content_type": "application/json",
+  "name": "add note too long",
+  "retry_after": null,
+  "status": 422
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "input": "paint",
+     "loc": [
+      "body",
+      "zone"
+     ],
+     "msg": "Extra inputs are not permitted",
+     "type": "extra_forbidden"
+    }
+   ]
+  },
+  "content_type": "application/json",
+  "name": "add unknown field",
+  "retry_after": null,
+  "status": 422
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "ctx": {
+      "error": "month value is outside expected range of 1-12"
+     },
+     "input": "2026-13-45",
+     "loc": [
+      "body",
+      "game_date"
+     ],
+     "msg": "Input should be a valid date or datetime, month value is outside expected range of 1-12",
+     "type": "date_from_datetime_parsing"
+    }
+   ]
+  },
+  "content_type": "application/json",
+  "name": "add bad date",
+  "retry_after": null,
+  "status": 422
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "ctx": {
+      "error": "Expecting property name enclosed in double quotes"
+     },
+     "input": {},
+     "loc": [
+      "body",
+      1
+     ],
+     "msg": "JSON decode error",
+     "type": "json_invalid"
+    }
+   ]
+  },
+  "content_type": "application/json",
+  "name": "add not json",
+  "retry_after": null,
+  "status": 422
+ },
+ {
+  "body": [
+   {
+    "game_date": "2026-11-01",
+    "id": 1,
+    "made": true,
+    "note": "layup",
+    "player": "ana",
+    "shot_type": "2PT",
+    "x": 25.0,
+    "y": 6.0,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "2026-11-02",
+    "id": 2,
+    "made": false,
+    "note": "",
+    "player": "ana",
+    "shot_type": "3PT",
+    "x": 2.5,
+    "y": 3.0,
+    "zone": "left_corner_3"
+   },
+   {
+    "game_date": "2026-11-03",
+    "id": 3,
+    "made": true,
+    "note": "",
+    "player": "ana",
+    "shot_type": "2PT",
+    "x": 25.0,
+    "y": 29.0,
+    "zone": "mid_range"
+   },
+   {
+    "game_date": "2026-11-04",
+    "id": 4,
+    "made": true,
+    "note": "",
+    "player": "ana",
+    "shot_type": "2PT",
+    "x": 30.0,
+    "y": 10.0,
+    "zone": "paint"
+   }
+  ],
+  "content_type": "application/json",
+  "name": "list shots",
+  "retry_after": null,
+  "status": 200
+ },
+ {
+  "body": {
+   "game_date": "2026-11-01",
+   "id": 1,
+   "made": true,
+   "note": "layup",
+   "player": "ana",
+   "shot_type": "2PT",
+   "x": 25.0,
+   "y": 6.0,
+   "zone": "restricted_area"
+  },
+  "content_type": "application/json",
+  "name": "get shot 1",
+  "retry_after": null,
+  "status": 200
+ },
+ {
+  "body": {
+   "detail": "Shot not found"
+  },
+  "content_type": "application/json",
+  "name": "get shot 999",
+  "retry_after": null,
+  "status": 404
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "input": "abc",
+     "loc": [
+      "path",
+      "shot_id"
+     ],
+     "msg": "Input should be a valid integer, unable to parse string as an integer",
+     "type": "int_parsing"
+    }
+   ]
+  },
+  "content_type": "application/json",
+  "name": "get shot abc",
+  "retry_after": null,
+  "status": 422
+ },
+ {
+  "body": {
+   "game_date": "2026-11-01",
+   "id": 1,
+   "made": true,
+   "note": "layup",
+   "player": "ana",
+   "shot_type": "2PT",
+   "x": 40.0,
+   "y": 20.0,
+   "zone": "mid_range"
+  },
+  "content_type": "application/json",
+  "name": "patch move shot 1",
+  "retry_after": null,
+  "status": 200
+ },
+ {
+  "body": {
+   "game_date": "2026-11-02",
+   "id": 2,
+   "made": true,
+   "note": "",
+   "player": "ana",
+   "shot_type": "3PT",
+   "x": 2.5,
+   "y": 3.0,
+   "zone": "left_corner_3"
+  },
+  "content_type": "application/json",
+  "name": "patch made only",
+  "retry_after": null,
+  "status": 200
+ },
+ {
+  "body": {
+   "game_date": "2026-11-02",
+   "id": 2,
+   "made": true,
+   "note": "",
+   "player": "ana",
+   "shot_type": "3PT",
+   "x": 2.5,
+   "y": 3.0,
+   "zone": "left_corner_3"
+  },
+  "content_type": "application/json",
+  "name": "patch null made",
+  "retry_after": null,
+  "status": 200
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "ctx": {
+      "le": 50.0
+     },
+     "input": 500,
+     "loc": [
+      "body",
+      "x"
+     ],
+     "msg": "Input should be less than or equal to 50",
+     "type": "less_than_equal"
+    }
+   ]
+  },
+  "content_type": "application/json",
+  "name": "patch bad x",
+  "retry_after": null,
+  "status": 422
+ },
+ {
+  "body": {
+   "detail": "Shot not found"
+  },
+  "content_type": "application/json",
+  "name": "patch missing shot",
+  "retry_after": null,
+  "status": 404
+ },
+ {
+  "body": {
+   "expires_at": "<masked>",
+   "token": "<masked>",
+   "token_type": "bearer",
+   "user": {
+    "email": "bob@example.com",
+    "id": 2,
+    "username": "bob"
+   }
+  },
+  "content_type": "application/json",
+  "name": "second account",
+  "retry_after": null,
+  "status": 201
+ },
+ {
+  "body": {
+   "detail": "Shot not found"
+  },
+  "content_type": "application/json",
+  "name": "bob cannot see ana's shot",
+  "retry_after": null,
+  "status": 404
+ },
+ {
+  "body": {
+   "detail": "Shot not found"
+  },
+  "content_type": "application/json",
+  "name": "bob cannot delete ana's shot",
+  "retry_after": null,
+  "status": 404
+ },
+ {
+  "body": [],
+  "content_type": "application/json",
+  "name": "bob list is empty",
+  "retry_after": null,
+  "status": 200
+ },
+ {
+  "body": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-12 -12 524 494\" width=\"524\" height=\"494\" role=\"img\" aria-label=\"Shot chart: green circles are made, red crosses are missed\"><rect x=\"0\" y=\"0\" width=\"500.0\" height=\"470.0\" fill=\"#f6f1e7\" stroke=\"#444\" stroke-width=\"3\"/><rect x=\"170.0\" y=\"280.0\" width=\"160.0\" height=\"190.0\" fill=\"none\" stroke=\"#444\" stroke-width=\"2\"/><circle cx=\"250.0\" cy=\"280.0\" r=\"60.0\" fill=\"none\" stroke=\"#444\" stroke-width=\"2\"/><path d=\"M 210.0 417.5 A 40.0 40.0 0 0 1 290.0 417.5\" fill=\"none\" stroke=\"#444\" stroke-width=\"2\"/><path d=\"M 30.0 470.0 L 30.0 328.0 A 237.5 237.5 0 0 1 470.0 328.0 L 470.0 470.0\" fill=\"none\" stroke=\"#444\" stroke-width=\"2\"/><circle cx=\"250.0\" cy=\"417.5\" r=\"7.5\" fill=\"none\" stroke=\"#d9480f\" stroke-width=\"3\"/><circle cx=\"400.0\" cy=\"270.0\" r=\"8.0\" fill=\"#1a7f37\" fill-opacity=\"0.8\" stroke=\"#fff\"><title>ana: made from mid_range</title></circle><circle cx=\"25.0\" cy=\"440.0\" r=\"8.0\" fill=\"#1a7f37\" fill-opacity=\"0.8\" stroke=\"#fff\"><title>ana: made from left_corner_3</title></circle><circle cx=\"250.0\" cy=\"180.0\" r=\"8.0\" fill=\"#1a7f37\" fill-opacity=\"0.8\" stroke=\"#fff\"><title>ana: made from mid_range</title></circle><circle cx=\"300.0\" cy=\"370.0\" r=\"8.0\" fill=\"#1a7f37\" fill-opacity=\"0.8\" stroke=\"#fff\"><title>ana: made from paint</title></circle></svg>",
+  "content_type": "image/svg+xml",
+  "name": "chart of ana",
+  "retry_after": null,
+  "status": 200
+ },
+ {
+  "body": {
+   "detail": [
+    {
+     "ctx": {
+      "max_length": 50
+     },
+     "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "loc": [
+      "query",
+      "player"
+     ],
+     "msg": "String should have at most 50 characters",
+     "type": "string_too_long"
+    }
+   ]
+  },
+  "content_type": "application/json",
+  "name": "chart player too long",
+  "retry_after": null,
+  "status": 422
+ },
+ {
+  "body": [
+   {
+    "game_date": "<masked>",
+    "id": -1,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 19.8,
+    "y": 14.3,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -2,
+    "made": true,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 18.4,
+    "y": 12.6,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -3,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 25.2,
+    "y": 6.0,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -4,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 14.7,
+    "y": 28.3,
+    "zone": "left_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -5,
+    "made": true,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 26.9,
+    "y": 7.7,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -6,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 29.7,
+    "y": 8.7,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -7,
+    "made": true,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 25.7,
+    "y": 7.3,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -8,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 10.8,
+    "y": 25.8,
+    "zone": "left_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -9,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 29.4,
+    "y": 14.9,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -10,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 49.1,
+    "y": 10.0,
+    "zone": "right_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -11,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 47.6,
+    "y": 4.9,
+    "zone": "right_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -12,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 23.7,
+    "y": 13.9,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -13,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 40.9,
+    "y": 24.9,
+    "zone": "right_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -14,
+    "made": false,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 48.7,
+    "y": 1.3,
+    "zone": "right_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -15,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 33.0,
+    "y": 18.4,
+    "zone": "right_elbow"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -16,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 26.7,
+    "y": 6.2,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -17,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 12.8,
+    "y": 17.7,
+    "zone": "left_elbow"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -18,
+    "made": true,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 26.1,
+    "y": 6.6,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -19,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 16.5,
+    "y": 29.3,
+    "zone": "left_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -20,
+    "made": true,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 25.8,
+    "y": 5.9,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -21,
+    "made": false,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 33.4,
+    "y": 28.5,
+    "zone": "right_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -22,
+    "made": false,
+    "note": "fast break",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 21.6,
+    "y": 30.9,
+    "zone": "top_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -23,
+    "made": false,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 4.2,
+    "y": 17.8,
+    "zone": "left_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -24,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 26.8,
+    "y": 30.1,
+    "zone": "top_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -25,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 25.7,
+    "y": 8.7,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -26,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 24.7,
+    "y": 7.5,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -27,
+    "made": true,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 25.4,
+    "y": 6.3,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -28,
+    "made": false,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 19.3,
+    "y": 16.7,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -29,
+    "made": false,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 47.4,
+    "y": 1.8,
+    "zone": "right_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -30,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 13.9,
+    "y": 15.7,
+    "zone": "left_elbow"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -31,
+    "made": true,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 38.5,
+    "y": 27.3,
+    "zone": "right_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -32,
+    "made": false,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 24.8,
+    "y": 8.4,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -33,
+    "made": false,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 25.6,
+    "y": 12.5,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -34,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 12.5,
+    "y": 22.1,
+    "zone": "left_elbow"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -35,
+    "made": true,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 48.0,
+    "y": 0.9,
+    "zone": "right_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -36,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 27.9,
+    "y": 18.0,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -37,
+    "made": true,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 25.1,
+    "y": 6.1,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -38,
+    "made": false,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 37.9,
+    "y": 9.3,
+    "zone": "mid_range"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -39,
+    "made": true,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 13.5,
+    "y": 28.2,
+    "zone": "left_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -40,
+    "made": true,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 21.0,
+    "y": 16.5,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -41,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 2.7,
+    "y": 9.9,
+    "zone": "left_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -42,
+    "made": true,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 22.3,
+    "y": 7.1,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -43,
+    "made": true,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 7.7,
+    "y": 23.0,
+    "zone": "left_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -44,
+    "made": false,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 24.1,
+    "y": 19.1,
+    "zone": "mid_range"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -45,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 28.2,
+    "y": 5.5,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -46,
+    "made": true,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 34.8,
+    "y": 17.9,
+    "zone": "right_elbow"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -47,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 7.5,
+    "y": 24.0,
+    "zone": "left_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -48,
+    "made": false,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 48.4,
+    "y": 0.7,
+    "zone": "right_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -49,
+    "made": true,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 27.6,
+    "y": 6.8,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -50,
+    "made": true,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 24.7,
+    "y": 7.9,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -51,
+    "made": true,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 26.1,
+    "y": 5.4,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -52,
+    "made": true,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 28.2,
+    "y": 5.9,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -53,
+    "made": false,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 48.7,
+    "y": 6.4,
+    "zone": "right_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -54,
+    "made": false,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 13.3,
+    "y": 13.5,
+    "zone": "left_elbow"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -55,
+    "made": false,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 26.3,
+    "y": 15.0,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -56,
+    "made": true,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 27.6,
+    "y": 11.6,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -57,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 22.1,
+    "y": 5.8,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -58,
+    "made": false,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 19.6,
+    "y": 12.1,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -59,
+    "made": true,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 21.1,
+    "y": 13.9,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -60,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 1.5,
+    "y": 5.1,
+    "zone": "left_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -61,
+    "made": true,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 24.4,
+    "y": 14.9,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -62,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 31.9,
+    "y": 7.9,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -63,
+    "made": true,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 23.7,
+    "y": 5.6,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -64,
+    "made": true,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 2.6,
+    "y": 11.1,
+    "zone": "left_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -65,
+    "made": true,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 18.6,
+    "y": 16.7,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -66,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 14.6,
+    "y": 27.9,
+    "zone": "left_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -67,
+    "made": true,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 13.5,
+    "y": 15.8,
+    "zone": "left_elbow"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -68,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 25.9,
+    "y": 8.7,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -69,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 22.4,
+    "y": 5.8,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -70,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 23.7,
+    "y": 8.4,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -71,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 2.1,
+    "y": 4.0,
+    "zone": "left_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -72,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 24.6,
+    "y": 8.0,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -73,
+    "made": false,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 18.5,
+    "y": 11.4,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -74,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 38.4,
+    "y": 16.7,
+    "zone": "right_elbow"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -75,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 22.9,
+    "y": 7.7,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -76,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 16.1,
+    "y": 21.3,
+    "zone": "left_elbow"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -77,
+    "made": false,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 22.1,
+    "y": 6.5,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -78,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 21.9,
+    "y": 12.0,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -79,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 31.9,
+    "y": 18.2,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -80,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 28.8,
+    "y": 15.3,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -81,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 48.3,
+    "y": 3.1,
+    "zone": "right_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -82,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 18.8,
+    "y": 11.3,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -83,
+    "made": true,
+    "note": "fast break",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 21.0,
+    "y": 13.5,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -84,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 21.3,
+    "y": 19.9,
+    "zone": "mid_range"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -85,
+    "made": false,
+    "note": "fast break",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 26.8,
+    "y": 8.2,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -86,
+    "made": false,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 2.1,
+    "y": 7.1,
+    "zone": "left_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -87,
+    "made": false,
+    "note": "fast break",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 12.4,
+    "y": 19.6,
+    "zone": "left_elbow"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -88,
+    "made": false,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 15.4,
+    "y": 27.6,
+    "zone": "left_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -89,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 13.4,
+    "y": 20.1,
+    "zone": "left_elbow"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -90,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 22.9,
+    "y": 7.4,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -91,
+    "made": true,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 5.8,
+    "y": 20.2,
+    "zone": "left_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -92,
+    "made": false,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 28.4,
+    "y": 9.0,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -93,
+    "made": true,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 17.5,
+    "y": 9.6,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -94,
+    "made": true,
+    "note": "fast break",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 7.2,
+    "y": 22.2,
+    "zone": "left_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -95,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 46.3,
+    "y": 18.9,
+    "zone": "right_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -96,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 30.8,
+    "y": 12.0,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -97,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 1.6,
+    "y": 2.0,
+    "zone": "left_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -98,
+    "made": false,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 40.5,
+    "y": 10.8,
+    "zone": "mid_range"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -99,
+    "made": false,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 15.0,
+    "y": 10.9,
+    "zone": "mid_range"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -100,
+    "made": true,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 26.9,
+    "y": 7.3,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -101,
+    "made": true,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 14.1,
+    "y": 27.4,
+    "zone": "left_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -102,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 0.9,
+    "y": 12.8,
+    "zone": "left_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -103,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 43.4,
+    "y": 22.1,
+    "zone": "right_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -104,
+    "made": false,
+    "note": "fast break",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 22.6,
+    "y": 11.3,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -105,
+    "made": true,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 27.0,
+    "y": 7.2,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -106,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 26.3,
+    "y": 30.1,
+    "zone": "top_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -107,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 26.9,
+    "y": 7.7,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -108,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 1.3,
+    "y": 10.6,
+    "zone": "left_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -109,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 38.1,
+    "y": 23.4,
+    "zone": "right_elbow"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -110,
+    "made": true,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 21.6,
+    "y": 16.5,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -111,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 28.1,
+    "y": 6.6,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -112,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 28.6,
+    "y": 18.2,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -113,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 25.9,
+    "y": 11.2,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -114,
+    "made": true,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 25.0,
+    "y": 8.6,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -115,
+    "made": true,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 0.9,
+    "y": 3.0,
+    "zone": "left_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -116,
+    "made": true,
+    "note": "fast break",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 25.9,
+    "y": 6.2,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -117,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 18.3,
+    "y": 14.5,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -118,
+    "made": false,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 40.9,
+    "y": 24.7,
+    "zone": "right_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -119,
+    "made": true,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 48.9,
+    "y": 11.5,
+    "zone": "right_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -120,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 1.6,
+    "y": 12.9,
+    "zone": "left_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -121,
+    "made": true,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 22.4,
+    "y": 6.1,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -122,
+    "made": false,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 23.3,
+    "y": 5.6,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -123,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 19.1,
+    "y": 8.4,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -124,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 19.7,
+    "y": 18.7,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -125,
+    "made": true,
+    "note": "fast break",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 20.2,
+    "y": 29.0,
+    "zone": "top_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -126,
+    "made": false,
+    "note": "fast break",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 40.6,
+    "y": 25.9,
+    "zone": "right_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -127,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 16.1,
+    "y": 19.0,
+    "zone": "left_elbow"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -128,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 26.5,
+    "y": 6.6,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -129,
+    "made": false,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 13.6,
+    "y": 13.0,
+    "zone": "left_elbow"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -130,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 31.9,
+    "y": 15.0,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -131,
+    "made": true,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 48.7,
+    "y": 6.0,
+    "zone": "right_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -132,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 34.3,
+    "y": 9.0,
+    "zone": "mid_range"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -133,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 5.0,
+    "y": 19.5,
+    "zone": "left_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -134,
+    "made": false,
+    "note": "off the dribble",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 27.0,
+    "y": 8.2,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -135,
+    "made": false,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 28.9,
+    "y": 10.0,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -136,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 25.3,
+    "y": 6.4,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -137,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 32.9,
+    "y": 8.2,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -138,
+    "made": false,
+    "note": "fast break",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 42.2,
+    "y": 22.8,
+    "zone": "right_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -139,
+    "made": true,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 25.6,
+    "y": 5.6,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -140,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 39.1,
+    "y": 25.0,
+    "zone": "right_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -141,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 0.8,
+    "y": 1.5,
+    "zone": "left_corner_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -142,
+    "made": false,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 27.1,
+    "y": 30.7,
+    "zone": "top_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -143,
+    "made": true,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 16.3,
+    "y": 18.5,
+    "zone": "left_elbow"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -144,
+    "made": false,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 28.6,
+    "y": 12.2,
+    "zone": "paint"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -145,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 9.9,
+    "y": 25.1,
+    "zone": "left_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -146,
+    "made": true,
+    "note": "catch and shoot",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 24.8,
+    "y": 5.9,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -147,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 23.4,
+    "y": 7.6,
+    "zone": "restricted_area"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -148,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "3PT",
+    "x": 37.5,
+    "y": 27.2,
+    "zone": "right_wing_3"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -149,
+    "made": false,
+    "note": "contested",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 14.1,
+    "y": 23.5,
+    "zone": "left_elbow"
+   },
+   {
+    "game_date": "<masked>",
+    "id": -150,
+    "made": false,
+    "note": "",
+    "player": "Demo Player",
+    "shot_type": "2PT",
+    "x": 23.9,
+    "y": 12.4,
+    "zone": "paint"
+   }
+  ],
+  "content_type": "application/json",
+  "name": "demo shots",
+  "retry_after": null,
+  "status": 200
+ },
+ {
+  "body": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-12 -12 524 494\" width=\"524\" height=\"494\" role=\"img\" aria-label=\"Shot chart: green circles are made, red crosses are missed\"><rect x=\"0\" y=\"0\" width=\"500.0\" height=\"470.0\" fill=\"#f6f1e7\" stroke=\"#444\" stroke-width=\"3\"/><rect x=\"170.0\" y=\"280.0\" width=\"160.0\" height=\"190.0\" fill=\"none\" stroke=\"#444\" stroke-width=\"2\"/><circle cx=\"250.0\" cy=\"280.0\" r=\"60.0\" fill=\"none\" stroke=\"#444\" stroke-width=\"2\"/><path d=\"M 210.0 417.5 A 40.0 40.0 0 0 1 290.0 417.5\" fill=\"none\" stroke=\"#444\" stroke-width=\"2\"/><path d=\"M 30.0 470.0 L 30.0 328.0 A 237.5 237.5 0 0 1 470.0 328.0 L 470.0 470.0\" fill=\"none\" stroke=\"#444\" stroke-width=\"2\"/><circle cx=\"250.0\" cy=\"417.5\" r=\"7.5\" fill=\"none\" stroke=\"#d9480f\" stroke-width=\"3\"/></svg>",
+  "content_type": "image/svg+xml",
+  "name": "chart of everyone",
+  "retry_after": null,
+  "status": 200
+ },
+ {
+  "body": "",
+  "content_type": "application/json",
+  "name": "delete shot 1",
+  "retry_after": null,
+  "status": 204
+ },
+ {
+  "body": {
+   "detail": "Shot not found"
+  },
+  "content_type": "application/json",
+  "name": "delete shot 1 again",
+  "retry_after": null,
+  "status": 404
+ },
+ {
+  "body": [
+   {
+    "game_date": "2026-11-02",
+    "id": 2,
+    "made": true,
+    "note": "",
+    "player": "ana",
+    "shot_type": "3PT",
+    "x": 2.5,
+    "y": 3.0,
+    "zone": "left_corner_3"
+   },
+   {
+    "game_date": "2026-11-03",
+    "id": 3,
+    "made": true,
+    "note": "",
+    "player": "ana",
+    "shot_type": "2PT",
+    "x": 25.0,
+    "y": 29.0,
+    "zone": "mid_range"
+   },
+   {
+    "game_date": "2026-11-04",
+    "id": 4,
+    "made": true,
+    "note": "",
+    "player": "ana",
+    "shot_type": "2PT",
+    "x": 30.0,
+    "y": 10.0,
+    "zone": "paint"
+   }
+  ],
+  "content_type": "application/json",
+  "name": "list after delete",
+  "retry_after": null,
+  "status": 200
+ },
+ {
+  "body": "",
+  "content_type": "application/json",
+  "name": "logout",
+  "retry_after": null,
+  "status": 204
+ },
+ {
+  "body": {
+   "detail": "Not logged in, or the login has expired"
+  },
+  "content_type": "application/json",
+  "name": "me after logout",
+  "retry_after": null,
+  "status": 401
+ },
+ {
+  "body": {
+   "email": "ana@example.com",
+   "id": 1,
+   "username": "ana"
+  },
+  "content_type": "application/json",
+  "name": "second login of ana still works",
+  "retry_after": null,
+  "status": 200
+ }
+]
