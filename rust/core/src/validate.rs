@@ -421,3 +421,23 @@ pub fn int_bounded(n: i128, lo: i128, hi: i128) -> Verdict<i128> {
     }
     Ok(n)
 }
+
+/// int from JSON in lax mode (a `Count` field): ints, bools (as 0/1), floats that are whole numbers, and
+/// numeric strings. A fraction is `int_from_float`; anything else that is not a number is `int_type`.
+pub fn int_lax(v: &Value) -> Verdict<i128> {
+    match v {
+        Value::Int(i) => Ok(*i),
+        Value::BigInt(d) => Ok(if d.starts_with('-') { i128::MIN } else { i128::MAX }),
+        Value::Bool(b) => Ok(*b as i128),
+        Value::Float(f) if !f.is_finite() => Err("finite_number"),
+        Value::Float(f) if f.fract() != 0.0 => Err("int_from_float"),
+        // a whole number beyond 64 bits cannot be an int here
+        Value::Float(f) if !(-9.223372036854775808e18..9.223372036854775808e18).contains(f) => Err("int_parsing_size"),
+        Value::Float(f) => Ok(*f as i128),
+        Value::Str(s) => {
+            let text: Option<String> = s.iter().map(|&c| char::from_u32(c)).collect();
+            text.ok_or("int_parsing").and_then(|t| int_from_str(&t))
+        }
+        _ => Err("int_type"),
+    }
+}

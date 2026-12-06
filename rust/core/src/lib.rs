@@ -5,8 +5,10 @@
 //! Python `str` can hold lone surrogates and a Rust `str` cannot. The backend treats
 //! those as an input to reject, so the port has to be able to see them.
 
+pub mod chat;
 pub mod court;
 pub mod email;
+pub mod messages;
 pub mod names;
 pub mod pyfloat;
 pub mod pyjson;

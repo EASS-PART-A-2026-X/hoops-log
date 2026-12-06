@@ -4,7 +4,7 @@
 //! Text goes in as a list of code points (`[ord(c) for c in s]`) so that lone surrogates,
 //! which a Rust string cannot hold, still arrive intact.
 
-use hoops_core::{court, email, names, pyfloat, pyjson, text, validate};
+use hoops_core::{chat, court, email, names, pyfloat, pyjson, text, validate};
 use pyo3::prelude::*;
 
 #[pyfunction]
@@ -143,6 +143,37 @@ fn validate_email(text: String) -> Option<String> {
     email::validate_email(&text)
 }
 
+fn loc_text(loc: &[chat::Loc]) -> String {
+    loc.iter()
+        .map(|l| match l {
+            chat::Loc::Key(k) => k.clone(),
+            chat::Loc::Idx(i) => i.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+/// For a `POST /chat` body (JSON text): (errors as (type, path) pairs in order, the JSON forwarded to the AI service).
+#[pyfunction]
+fn chat_request(cps: Vec<u32>) -> (Vec<(String, String)>, Option<String>) {
+    let v = parsed(&cps).expect("valid json");
+    let pyjson::Value::Object(o) = &v else { return (vec![("model_attributes_type".into(), String::new())], None) };
+    match chat::request(o, &v) {
+        Ok(r) => (vec![], Some(r.to_json())),
+        Err(issues) => (issues.iter().map(|i| (i.typ.to_string(), loc_text(&i.loc))).collect(), None),
+    }
+}
+
+/// For the AI service's answer (JSON text) and the date today as (year, month, day): (ok?, the JSON the browser gets).
+#[pyfunction]
+fn chat_reply(cps: Vec<u32>, today: (i32, u32, u32)) -> (bool, Option<String>) {
+    let v = parsed(&cps).expect("valid json");
+    match chat::reply(&v, validate::Date { year: today.0, month: today.1, day: today.2 }) {
+        Ok(r) => (true, Some(r.to_json())),
+        Err(_) => (false, None),
+    }
+}
+
 #[pymodule]
 fn hoops_core_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(zone_of, m)?)?;
@@ -150,6 +181,8 @@ fn hoops_core_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(is_three, m)?)?;
     m.add_function(wrap_pyfunction!(py_hypot, m)?)?;
     m.add_function(wrap_pyfunction!(json_loads, m)?)?;
+    m.add_function(wrap_pyfunction!(chat_request, m)?)?;
+    m.add_function(wrap_pyfunction!(chat_reply, m)?)?;
     m.add_function(wrap_pyfunction!(float_repr, m)?)?;
     m.add_function(wrap_pyfunction!(validate_int_text, m)?)?;
     m.add_function(wrap_pyfunction!(validate_email, m)?)?;

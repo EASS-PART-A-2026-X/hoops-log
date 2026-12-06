@@ -74,6 +74,32 @@ def shot_body(rng, full):
 CHAT_PATHS = ["/chat", "/chat/status", "/chat/history"]
 
 
+CHAT_WORDS = ["hello", "I hit one from the corner", "vague", "how am i doing", "context", "markdown", "simulate down", "simulate busy",
+              "simulate garbage", "yesterday corner", "  padded  ", "שלום", "x" * 2000, "x" * 2001, "bell\x07", ""]
+CHAT_STATS = {"player": "ana", "attempts": 10, "made": 4, "fg_pct": 40.0, "three_attempts": 3, "three_made": 1, "three_pct": 33.3,
+              "zones": [{"zone": "paint", "attempts": 5, "made": 3, "pct": 60.0, "nba_pct": 55.0}], "nba_fg": 46.5, "nba_three": 36}
+
+
+def chat_step(rng, auth):
+    r = rng.random()
+    if r < 0.55:
+        turns = [{"role": pick(rng, ["user", "deni"]), "text": pick(rng, CHAT_WORDS)} for _ in range(rng.randrange(0, 3))]
+        turns.append({"role": "user" if rng.random() < 0.9 else "deni", "text": pick(rng, CHAT_WORDS)})
+        body = {"messages": turns}
+        if rng.random() < 0.5:
+            body["stats"] = pick(rng, [CHAT_STATS, {**CHAT_STATS, "made": 99}, {"attempts": "x"}, None, 5])
+        if rng.random() < 0.4:
+            body["today"] = pick(rng, ["2026-12-05", "2026-12-06", "nope", None])
+        if rng.random() < 0.08:
+            body["extra"] = 1
+        return {"method": "POST", "path": "/chat", "json": body, **auth()}
+    if r < 0.7:
+        return {"method": "GET", "path": "/chat/status", **auth()}
+    if r < 0.88:
+        return {"method": "GET", "path": "/chat/history", **auth()}
+    return {"method": pick(rng, ["DELETE", "DELETE", "POST", "PUT"]), "path": pick(rng, ["/chat/history", "/chat/history", "/chat", "/chat/status"]), **auth()}
+
+
 def sequence(rng, index, length, skip_chat=False):
     steps, users, registered = [], [], []
     # every conversation starts with a valid sign-up: without a login most steps would stop at 401
@@ -99,7 +125,9 @@ def sequence(rng, index, length, skip_chat=False):
     for n in range(length):
         r = rng.random()
         step = {"name": f"s{index}.{n}"}
-        if r < 0.10:
+        if not skip_chat and rng.random() < 0.15:
+            step |= chat_step(rng, auth)
+        elif r < 0.10:
             who = f"u{len(users)}"
             reg = person(rng, f"{index}x{n}")
             reg["password_confirm"] = reg["password"] if rng.random() < 0.9 else GOOD_PASSWORD
@@ -134,6 +162,15 @@ def sequence(rng, index, length, skip_chat=False):
             step |= {"method": "GET", "path": "/demo/shots", "mask": ["game_date"], **auth()}
         elif r < 0.95:
             step |= {"method": "GET", "path": "/health"}
+        elif r < 0.965:
+            # a CORS preflight (or an ordinary request that names an origin): allowed and refused origins, methods, headers
+            origin = pick(rng, ["http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:5174", "https://evil.example", "null"])
+            hdrs = {"Origin": origin}
+            if rng.random() < 0.8:
+                hdrs["Access-Control-Request-Method"] = pick(rng, ["GET", "POST", "PATCH", "DELETE", "PUT", "OPTIONS", "get", "HEAD"])
+                if rng.random() < 0.7:
+                    hdrs["Access-Control-Request-Headers"] = pick(rng, ["content-type", "authorization, content-type", "Content-Type , Authorization", "x-custom", "cookie", "accept,x-a,x-b", "ACCEPT-LANGUAGE", "x-requested-with, content-type"])
+            step |= {"method": pick(rng, ["OPTIONS", "OPTIONS", "OPTIONS", "GET", "POST"]), "path": pick(rng, ["/shots", "/auth/login", "/health", "/nope", "/chart.svg", "/shots/1"]), "headers": hdrs}
         elif r < 0.98:
             step |= {"method": "POST", "path": "/shots", "raw": pick(rng, ["{not json", "[]", "null", '{"x": NaN, "y": 1, "made": true}', '"str"', "",
                                       '{"x": 1, "x": 2, "y": 3, "made": true}', '{"x": 1, "y": 1, "made": true, "made": "maybe"}',
@@ -172,12 +209,35 @@ def port_is_free(port):
         return sock.connect_ex(("127.0.0.1", port)) != 0
 
 
+AI_PORT = 8013
+FAKE_AI = HERE.parent.parent / "frontend" / "e2e" / "fake-ai.mjs"
+CHAT_ENV = {"AI_SERVICE_URL": f"http://127.0.0.1:{AI_PORT}", "AI_RATE_LIMIT": "100000"}
+
+
+def spawn_fake_ai():
+    """The e2e suite's stand-in AI service (no model, no network): both servers talk to this one."""
+    node = Path.home() / ".local" / "node" / "bin" / "node"
+    if not node.exists() or not FAKE_AI.exists():
+        raise SystemExit(f"--with-chat needs {node} and {FAKE_AI}")
+    if not port_is_free(AI_PORT):
+        raise SystemExit(f"port {AI_PORT} is already in use: stop it first")
+    proc = subprocess.Popen([str(node), str(FAKE_AI)], env={**os.environ, "E2E_AI_PORT": str(AI_PORT)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    for _ in range(50):
+        try:
+            if httpx.get(f"http://127.0.0.1:{AI_PORT}/health", timeout=2).status_code == 200:
+                return proc
+        except httpx.HTTPError:
+            time.sleep(0.2)
+    stop(proc)
+    raise SystemExit("the fake AI service did not start")
+
+
 def spawn(port, mutant):
     if not port_is_free(port):
         raise SystemExit(f"port {port} is already in use (an old fuzz server?): stop it first")
     tmp = tempfile.mkdtemp(prefix=f"seqfuzz-{port}-")
     env = {**os.environ, "DATABASE_URL": f"sqlite:///{tmp}/fuzz.db", "LOGIN_ATTEMPTS": "1000000",
-           "LOGIN_FAILURES": "1000000", "REGISTER_ATTEMPTS": "1000000", "PYTHONPATH": f"{HERE}:{BACKEND}"}
+           "LOGIN_FAILURES": "1000000", "REGISTER_ATTEMPTS": "1000000", "PYTHONPATH": f"{HERE}:{BACKEND}", **(CHAT_ENV if WITH_CHAT else {})}
     target = "seqfuzz_mutants:app" if mutant else "app.main:app"
     if mutant:
         env["SEQFUZZ_MUTANT"] = mutant
@@ -200,6 +260,7 @@ def spawn(port, mutant):
 
 
 RUST_BIN = HERE.parent / "target" / "debug" / "hoops_server"
+WITH_CHAT = False
 
 
 def spawn_rust(port):
@@ -213,7 +274,7 @@ def spawn_rust(port):
         raise SystemExit(f"port {port} is already in use (an old fuzz server?): stop it first")
     tmp = tempfile.mkdtemp(prefix=f"seqfuzz-rust-{port}-")
     env = {**os.environ, "DATABASE_URL": f"sqlite:///{tmp}/fuzz.db", "LOGIN_ATTEMPTS": "1000000",
-           "LOGIN_FAILURES": "1000000", "REGISTER_ATTEMPTS": "1000000"}
+           "LOGIN_FAILURES": "1000000", "REGISTER_ATTEMPTS": "1000000", **(CHAT_ENV if WITH_CHAT else {})}
     log_path = Path(tmp) / "server.log"
     with log_path.open("wb") as log:
         proc = subprocess.Popen([str(RUST_BIN), "--port", str(port)], env=env, stdout=log, stderr=log, start_new_session=True)
@@ -236,8 +297,10 @@ def main() -> int:
     ap.add_argument("--b")
     ap.add_argument("--spawn-python-pair", action="store_true")
     ap.add_argument("--spawn-python-vs-rust", action="store_true", help="A = Python backend, B = the Rust server (both throwaway)")
-    ap.add_argument("--loose-422", action="store_true", help="compare validation errors by type and location only (default for Python vs Rust)")
-    ap.add_argument("--skip-chat", action="store_true", help="leave the chat routes out (the Rust port has no AI helper yet; default for Python vs Rust)")
+    ap.add_argument("--loose-422", action="store_true", help="compare validation errors by type, location and message (default for Python vs Rust); the input echo and ctx are not compared")
+    ap.add_argument("--type-loc-only", action="store_true", help="with --loose-422: leave the message text out of the comparison")
+    ap.add_argument("--skip-chat", action="store_true", help="leave the chat routes out")
+    ap.add_argument("--with-chat", action="store_true", help="send chat requests too: starts the e2e suite's fake AI service on port 8013 for both servers")
     ap.add_argument("--mutant", help="make server B differ on purpose (see seqfuzz_mutants.py)")
     ap.add_argument("--sequences", type=int, default=50)
     ap.add_argument("--length", type=int, default=40)
@@ -249,9 +312,16 @@ def main() -> int:
         raise SystemExit("--mutant only applies to the server that --spawn-python-pair starts")
     if not (args.spawn_python_pair or args.spawn_python_vs_rust) and not (args.a and args.b):
         raise SystemExit("give --a and --b (two server addresses), --spawn-python-pair or --spawn-python-vs-rust")
+    global WITH_CHAT
     if args.spawn_python_vs_rust:
-        args.loose_422 = args.skip_chat = True
+        args.loose_422 = True
+        args.skip_chat = not args.with_chat
+    WITH_CHAT = args.with_chat and (args.spawn_python_vs_rust or args.spawn_python_pair)
+    if args.with_chat:
+        args.skip_chat = False
     procs = []
+    if WITH_CHAT:
+        procs.append(spawn_fake_ai())
     if args.spawn_python_pair:
         try:
             procs.append(spawn(8021, None))
@@ -283,7 +353,8 @@ def main() -> int:
             scenario = sequence(rng, i, args.length, args.skip_chat)
             ra, rb = run(send_a, scenario, strict=False), run(send_b, scenario, strict=False)
             if args.loose_422:
-                ra, rb = [loosen_422(r) for r in ra], [loosen_422(r) for r in rb]
+                keep = not args.type_loc_only
+                ra, rb = [loosen_422(r, keep) for r in ra], [loosen_422(r, keep) for r in rb]
             steps_run += len(ra)
             hist.update((st["method"], r["status"]) for st, r in zip(scenario["steps"], ra, strict=True))
             bad = [(s, a, b) for s, a, b in zip(scenario["steps"], ra, rb, strict=True) if a != b]

@@ -16,6 +16,10 @@ impl Resp {
     pub fn json(status: u16, j: &J) -> Resp {
         Resp { status, headers: vec![], content_type: Some("application/json"), body: j.text().into_bytes() }
     }
+    /// An answer whose JSON text is already written.
+    pub fn raw_json(status: u16, text: String) -> Resp {
+        Resp { status, headers: vec![], content_type: Some("application/json"), body: text.into_bytes() }
+    }
     pub fn empty(status: u16) -> Resp {
         Resp { status, headers: vec![], content_type: None, body: vec![] }
     }
@@ -74,37 +78,11 @@ pub fn loc(parts: &[&str]) -> Vec<J> {
     parts.iter().map(|p| s(*p)).collect()
 }
 
-fn default_msg(typ: &str) -> &'static str {
-    match typ {
-        "missing" => "Field required",
-        "extra_forbidden" => "Extra inputs are not permitted",
-        "float_parsing" => "Input should be a valid number, unable to parse string as a number",
-        "float_type" => "Input should be a valid number",
-        "int_parsing" => "Input should be a valid integer, unable to parse string as an integer",
-        "greater_than_equal" => "Input should be greater than or equal to the minimum",
-        "less_than_equal" => "Input should be less than or equal to the maximum",
-        "bool_parsing" => "Input should be a valid boolean, unable to interpret input",
-        "bool_type" => "Input should be a valid boolean",
-        "date_type" => "Input should be a valid date",
-        "date_parsing" => "Input should be a valid date in the format YYYY-MM-DD",
-        "date_from_datetime_parsing" => "Input should be a valid date or datetime, invalid character in year",
-        "date_from_datetime_inexact" => "Datetimes provided to dates should have zero time - e.g. be exact dates",
-        "string_type" => "Input should be a valid string",
-        "string_unicode" => "Input should be a valid string, unable to parse raw data as a unicode string",
-        "string_too_long" => "String is too long",
-        "string_too_short" => "String is too short",
-        "model_attributes_type" => "Input should be a valid dictionary or object to extract fields from",
-        "json_invalid" => "JSON decode error",
-        "value_error" => "Value error",
-        _ => "Invalid input",
-    }
-}
-
 pub fn unprocessable(errors: &[VErr]) -> Resp {
     let list: Vec<J> = errors
         .iter()
         .map(|e| {
-            let msg = e.msg.clone().unwrap_or_else(|| default_msg(e.typ).to_string());
+            let msg = e.msg.clone().unwrap_or_else(|| hoops_core::messages::message(e.typ, &hoops_core::messages::NONE));
             obj([("type", s(e.typ)), ("loc", J::Arr(e.loc.clone())), ("msg", s(msg)), ("input", e.input.clone())])
         })
         .collect();

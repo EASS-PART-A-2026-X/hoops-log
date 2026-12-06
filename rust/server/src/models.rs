@@ -3,6 +3,7 @@
 //! nobody declared), built on the field checks in `hoops_core::validate`.
 
 use hoops_core::email::validate_email;
+use hoops_core::messages::{self, Ctx};
 use hoops_core::names;
 use hoops_core::pyjson::Value;
 use hoops_core::validate::{self, Date};
@@ -28,8 +29,34 @@ fn body_loc(name: &str) -> Vec<J> {
     loc(&["body", name])
 }
 
+/// The message for an error about one of the shot fields (their limits are known from the field).
+fn shot_message(typ: &'static str, name: &str, input: &Value) -> String {
+    let none = messages::NONE;
+    match (typ, name) {
+        ("less_than_equal" | "greater_than_equal", "x") => messages::message(typ, &messages::bounds("0", "50")),
+        ("less_than_equal" | "greater_than_equal", "y") => messages::message(typ, &messages::bounds("0", "47")),
+        ("string_too_long", "note") => messages::message(typ, &messages::length(0, 200)),
+        ("value_error", "game_date") => messages::message(typ, &messages::detail("game_date cannot be in the future")),
+        ("value_error", "note") => {
+            let stripped = validate::str_stripped(input).unwrap_or_default();
+            messages::message(typ, &messages::detail(messages::text_rule(&stripped).unwrap_or("")))
+        }
+        ("date_type" | "date_parsing" | "date_from_datetime_parsing" | "date_from_datetime_inexact", _) => messages::date_message(input, typ),
+        _ => messages::message(typ, &none),
+    }
+}
+
 fn err(typ: &'static str, name: &str, input: &Value) -> VErr {
-    VErr::new(typ, body_loc(name), echo(input))
+    VErr::new(typ, body_loc(name), echo(input)).with_msg(shot_message(typ, name, input))
+}
+
+/// An error with the message already worked out.
+fn err_msg(typ: &'static str, name: &str, input: &Value, msg: String) -> VErr {
+    VErr::new(typ, body_loc(name), echo(input)).with_msg(msg)
+}
+
+fn plain(typ: &'static str, ctx: &Ctx) -> String {
+    messages::message(typ, ctx)
 }
 
 /// Fields nobody declared: `extra_forbidden`, one per key, in the order they appeared.
@@ -194,10 +221,11 @@ pub fn register(o: &Obj, whole: &Value) -> Result<Register, Vec<VErr>> {
     match get(o, "email") {
         None => missing("email", &mut errors),
         Some(v) => match validate::str_raw(v) {
-            Err(t) => errors.push(err(t, "email", v)),
+            Err(t) => errors.push(err_msg(t, "email", v, plain(t, &messages::NONE))),
             Ok(s) => match validate_email(&text(&s)) {
                 Some(e) => email = Some(e),
-                None => errors.push(err("value_error", "email", v).with_msg("Value error, value is not a valid email address")),
+                // a custom pydantic error: the message has no "Value error, " in front
+                None => errors.push(err_msg("value_error", "email", v, format!("value is not a valid email address: {}", hoops_core::email::reason(&text(&s))))),
             },
         },
     }
@@ -205,10 +233,13 @@ pub fn register(o: &Obj, whole: &Value) -> Result<Register, Vec<VErr>> {
     match get(o, "username") {
         None => missing("username", &mut errors),
         Some(v) => match validate::str_stripped(v) {
-            Err(t) => errors.push(err(t, "username", v)),
-            Ok(s) if !names::valid_username_stripped(&s) => {
-                errors.push(err("value_error", "username", v).with_msg("Value error, username must be 3 to 30 characters: letters, digits, _ . or -"))
-            }
+            Err(t) => errors.push(err_msg(t, "username", v, plain(t, &messages::NONE))),
+            Ok(s) if !names::valid_username_stripped(&s) => errors.push(err_msg(
+                "value_error",
+                "username",
+                v,
+                "Value error, username must be 3 to 30 characters: letters, digits, _ . or -".to_string(),
+            )),
             Ok(s) => username = Some(s),
         },
     }
@@ -218,11 +249,13 @@ pub fn register(o: &Obj, whole: &Value) -> Result<Register, Vec<VErr>> {
         Some(v) => match password_field(v) {
             Ok(p) => password = Some(p),
             Err((t, msg)) => {
-                let e = err(t, "password", v);
-                errors.push(match msg {
-                    Some(m) => e.with_msg(format!("Value error, {m}")),
-                    None => e,
-                })
+                let text_msg = match (t, msg, v) {
+                    ("value_error", Some(m), _) => messages::message(t, &messages::detail(m)),
+                    ("value_error", None, Value::Str(s)) => messages::message(t, &messages::detail(messages::text_rule(s).unwrap_or(""))),
+                    ("string_too_short" | "string_too_long", _, _) => messages::message(t, &messages::length(10, 128)),
+                    _ => messages::message(t, &messages::NONE),
+                };
+                errors.push(err_msg(t, "password", v, text_msg))
             }
         },
     }
@@ -231,7 +264,7 @@ pub fn register(o: &Obj, whole: &Value) -> Result<Register, Vec<VErr>> {
         None => missing("password_confirm", &mut errors),
         Some(v) => match validate::str_raw(v).and_then(|s| validate::max_len(&s, 128).map(|_| s)) {
             Ok(s) => confirm = Some(text(&s)),
-            Err(t) => errors.push(err(t, "password_confirm", v)),
+            Err(t) => errors.push(err_msg(t, "password_confirm", v, messages::message(t, &messages::length(0, 128)))),
         },
     }
     extras(o, &["email", "username", "password", "password_confirm"], &mut errors);
@@ -272,7 +305,7 @@ pub fn login(o: &Obj, whole: &Value) -> Result<Login, Vec<VErr>> {
             }) {
                 Ok(s) => Some(text(&s)),
                 Err(t) => {
-                    errors.push(err(t, name, v));
+                    errors.push(err_msg(t, name, v, messages::message(t, &messages::length(1, max))));
                     None
                 }
             },
