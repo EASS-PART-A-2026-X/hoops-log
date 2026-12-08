@@ -89,7 +89,8 @@ def test_bool_lax(v):
 
 
 @PROFILE
-@given(st.one_of(JSON, DATEISH))
+# Known difference, not copied (rust/server/README.md): tiny negative fractions of a timestamp.
+@given(st.one_of(JSON, DATEISH).filter(lambda v: not (isinstance(v, float) and -1e-6 < v < 0)))
 def test_date_lax(v):
     ok, py = error_type(DATE, v)
     got = rs.validate_date(cps(as_text(v)))
@@ -173,3 +174,30 @@ def test_email_subset_matches_emailstr(text):
     ok, py = error_type(EMAIL, text)
     got = rs.validate_email(text)
     assert got == (py if ok else None), (text, got, py)
+
+
+# Wider than EMAILISH: brackets, quotes, separators and long parts, to reach the rarer refusal reasons.
+BROKEN_EMAILS = st.one_of(
+    EMAILISH,
+    st.text(alphabet=list("ab1.@-_ <>\"'\\()[],:;éＡ＠") + ["\t", "\x00", "\r"], max_size=14),
+    st.builds(
+        lambda local, label, labels, tld: f"{local}@{'.'.join([label] * labels)}.{tld}",
+        st.sampled_from(["a", "a" * 64, "a" * 250, "é" * 130]),
+        st.sampled_from(["b", "b" * 63, "b" * 64, "ab--c", "-b", "b-"]),
+        st.integers(1, 5),
+        st.sampled_from(["com", "c1", "test", "local", ""]),
+    ),
+    st.sampled_from(["Ana <a..b@x.com>", "a@example.-com", "x <a@b.com> y", "<a@b.com", "a.b <c@d.com>", "a(b <c@d.com>",
+                     "\"a\"@b.com", "\"a\"b@c.com", "a@[1.2.3.4]", "a@" + "b." * 1100 + "com"]),
+)
+
+
+@PROFILE
+@given(BROKEN_EMAILS)
+def test_email_refusal_reason(text):
+    try:
+        want = (True, EMAIL.validate_python(text))
+    except ValidationError as e:
+        want = (False, e.errors()[0]["msg"].removeprefix("value is not a valid email address: "))
+    got = rs.check_email(text)
+    assert got == want, (text, got, want)

@@ -2,7 +2,7 @@
 
 Request bodies are built from valid pieces with values swapped for odd ones (wrong types, edge lengths, missing
 and extra keys, huge and fractional numbers), then sent through `ChatRequest` and the Rust `chat::request`:
-the errors must be the same list (type and path, in order) and, when it is valid, the JSON sent on to the AI
+the errors must be the same list (type, path and message, in order) and, when it is valid, the JSON sent on to the AI
 service must be identical text. The AI service's answers get the same treatment with `ChatReply`."""
 
 import json
@@ -10,7 +10,7 @@ import os
 from datetime import date
 
 import hoops_core_py as rs
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 from pydantic import ValidationError
 
@@ -100,13 +100,16 @@ def py_request(body: dict):
     try:
         model = ChatRequest.model_validate(body, from_attributes=True)  # as FastAPI does
     except ValidationError as e:
-        return [(x["type"], ".".join(str(p) for p in x["loc"])) for x in e.errors()], None
+        return [(x["type"], ".".join(str(p) for p in x["loc"]), x["msg"]) for x in e.errors()], None
     return [], dumps(model.model_dump(mode="json", exclude_none=True))
 
 
 @PROFILE
 @given(bodies())
 def test_chat_request(body):
+    # Known difference, not copied (rust/server/README.md): tiny negative fractions of a timestamp.
+    today = body.get("today")
+    assume(not (isinstance(today, float) and -1e-6 < today < 0))
     text = dumps(body) if "\ud800" not in json.dumps(body) else json.dumps(body)
     got = rs.chat_request(cps(text))
     want = py_request(json.loads(text))

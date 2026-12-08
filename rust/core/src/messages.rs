@@ -1,6 +1,7 @@
 //! The wording of pydantic's validation errors (`msg`). The browser shows these to the player ("Please fix:
 //! game_date: ..."), so they have to read the same on both servers. Checked against the real models by the
-//! Python-against-Rust fuzzer (it compares the whole 422 body) and `rust/equiv/tests/test_messages_equiv.py`.
+//! Python-against-Rust fuzzer (type, place and message of each error) and, for the chat request and email
+//! addresses, by `rust/equiv/tests/test_chat_equiv.py` and `test_validate_equiv.py`.
 
 use crate::pyjson::Value;
 use crate::text::printable_text;
@@ -46,7 +47,7 @@ pub fn message(typ: &str, c: &Ctx) -> String {
         "int_parsing" => "Input should be a valid integer, unable to parse string as an integer".into(),
         "int_type" => "Input should be a valid integer".into(),
         "int_from_float" => "Input should be a valid integer, got a number with a fractional part".into(),
-        "int_parsing_size" => "Unable to parse input string as an integer, exceeds maximum size".into(),
+        "int_parsing_size" => "Unable to parse input string as an integer, exceeded maximum size".into(),
         "finite_number" => "Input should be a finite number".into(),
         "greater_than_equal" => format!("Input should be greater than or equal to {}", c.ge.unwrap_or("0")),
         "less_than_equal" => format!("Input should be less than or equal to {}", c.le.unwrap_or("0")),
@@ -232,7 +233,6 @@ pub fn date_message(v: &Value, typ: &str) -> String {
             }
         }
         (_, Value::Float(f)) if f.is_nan() => "NaN values not permitted".into(),
-        (_, Value::Float(f)) if f.is_infinite() => "Infinity values not permitted".into(),
         (_, Value::Float(f)) if *f < 0.0 => "dates before 0000 are not supported as unix timestamps".into(),
         (_, Value::Int(i)) if *i < 0 => "dates before 0000 are not supported as unix timestamps".into(),
         _ => "dates after 9999 are not supported as unix timestamps".into(),

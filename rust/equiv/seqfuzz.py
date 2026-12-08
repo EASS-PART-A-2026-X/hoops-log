@@ -299,8 +299,7 @@ def main() -> int:
     ap.add_argument("--spawn-python-vs-rust", action="store_true", help="A = Python backend, B = the Rust server (both throwaway)")
     ap.add_argument("--loose-422", action="store_true", help="compare validation errors by type, location and message (default for Python vs Rust); the input echo and ctx are not compared")
     ap.add_argument("--type-loc-only", action="store_true", help="with --loose-422: leave the message text out of the comparison")
-    ap.add_argument("--skip-chat", action="store_true", help="leave the chat routes out")
-    ap.add_argument("--with-chat", action="store_true", help="send chat requests too: starts the e2e suite's fake AI service on port 8013 for both servers")
+    ap.add_argument("--with-chat", action="store_true", help="send chat requests too (off by default, so no run can reach a real AI service by accident). With a --spawn option this starts the e2e suite's fake AI service on port 8013; with --a/--b the servers use whatever AI service they are set up with")
     ap.add_argument("--mutant", help="make server B differ on purpose (see seqfuzz_mutants.py)")
     ap.add_argument("--sequences", type=int, default=50)
     ap.add_argument("--length", type=int, default=40)
@@ -315,10 +314,9 @@ def main() -> int:
     global WITH_CHAT
     if args.spawn_python_vs_rust:
         args.loose_422 = True
-        args.skip_chat = not args.with_chat
     WITH_CHAT = args.with_chat and (args.spawn_python_vs_rust or args.spawn_python_pair)
-    if args.with_chat:
-        args.skip_chat = False
+    if args.mutant == "history" and not args.with_chat:
+        raise SystemExit("--mutant history needs --with-chat: without chat requests it cannot be seen")
     procs = []
     if WITH_CHAT:
         procs.append(spawn_fake_ai())
@@ -350,7 +348,7 @@ def main() -> int:
     hist = Counter()
     try:
         for i in range(args.sequences):
-            scenario = sequence(rng, i, args.length, args.skip_chat)
+            scenario = sequence(rng, i, args.length, skip_chat=not args.with_chat)
             ra, rb = run(send_a, scenario, strict=False), run(send_b, scenario, strict=False)
             if args.loose_422:
                 keep = not args.type_loc_only

@@ -153,14 +153,23 @@ fn loc_text(loc: &[chat::Loc]) -> String {
         .join(".")
 }
 
-/// For a `POST /chat` body (JSON text): (errors as (type, path) pairs in order, the JSON forwarded to the AI service).
+/// The address, or the reason for refusing it.
 #[pyfunction]
-fn chat_request(cps: Vec<u32>) -> (Vec<(String, String)>, Option<String>) {
+fn check_email(text: String) -> (bool, String) {
+    match email::check(&text) {
+        Ok(address) => (true, address),
+        Err(reason) => (false, reason),
+    }
+}
+
+/// For a `POST /chat` body (JSON text): (errors as (type, path, message) in order, the JSON forwarded to the AI service).
+#[pyfunction]
+fn chat_request(cps: Vec<u32>) -> (Vec<(String, String, String)>, Option<String>) {
     let v = parsed(&cps).expect("valid json");
-    let pyjson::Value::Object(o) = &v else { return (vec![("model_attributes_type".into(), String::new())], None) };
+    let pyjson::Value::Object(o) = &v else { return (vec![("model_attributes_type".into(), String::new(), hoops_core::messages::message("model_attributes_type", &hoops_core::messages::NONE))], None) };
     match chat::request(o, &v) {
         Ok(r) => (vec![], Some(r.to_json())),
-        Err(issues) => (issues.iter().map(|i| (i.typ.to_string(), loc_text(&i.loc))).collect(), None),
+        Err(issues) => (issues.iter().map(|i| (i.typ.to_string(), loc_text(&i.loc), i.message())).collect(), None),
     }
 }
 
@@ -182,6 +191,7 @@ fn hoops_core_py(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(py_hypot, m)?)?;
     m.add_function(wrap_pyfunction!(json_loads, m)?)?;
     m.add_function(wrap_pyfunction!(chat_request, m)?)?;
+    m.add_function(wrap_pyfunction!(check_email, m)?)?;
     m.add_function(wrap_pyfunction!(chat_reply, m)?)?;
     m.add_function(wrap_pyfunction!(float_repr, m)?)?;
     m.add_function(wrap_pyfunction!(validate_int_text, m)?)?;

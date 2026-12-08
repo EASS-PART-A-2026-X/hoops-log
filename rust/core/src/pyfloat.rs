@@ -135,7 +135,14 @@ pub fn repr(f: f64) -> String {
     if f == 0.0 {
         return if f.is_sign_negative() { "-0.0".into() } else { "0.0".into() };
     }
-    let sci = format!("{:e}", f.abs()); // shortest digits, e.g. "1.5e-7"
+    let mut sci = format!("{:e}", f.abs()); // shortest digits, e.g. "1.5e-7"
+    // When two texts of that length read back as the number, Python takes the nearer one, and the even one on a
+    // tie (562949953421312.25 is "...312.2"): that is what rounding to the same number of digits gives.
+    let count = sci.split('e').next().unwrap().chars().filter(char::is_ascii_digit).count();
+    let rounded = format!("{:.*e}", count - 1, f.abs());
+    if rounded.parse::<f64>() == Ok(f.abs()) {
+        sci = rounded;
+    }
     let (mantissa, exp) = sci.split_once('e').unwrap();
     let exp: i32 = exp.parse().unwrap();
     let digits: String = mantissa.chars().filter(|c| *c != '.').collect();

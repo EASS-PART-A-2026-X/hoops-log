@@ -87,8 +87,9 @@ checksum checked) with its Python 0.0.3 and Rust 0.0.1 harnesses; `rust/equiv/se
 - Even after the fixes about half of the random steps stop at login (answered 401): logged-out, failed or random
   tokens. Valid create/update/delete paths are exercised (for example 1,765 shot creations and 158 successful
   updates in the 400-conversation run) but the HTTP fuzzing is not deep.
-- The comparison covers status, content type, `Retry-After` and body (tokens and timestamps masked). Chat and AI
-  endpoints are only requested for their error answers; rate-limit behaviour is not fuzzed (limits are raised).
+- The comparison covers status, content type, `Retry-After` and body (tokens and timestamps masked). In this phase
+  the chat and AI endpoints were only requested for their error answers; rate-limit behaviour is not fuzzed (limits
+  are raised).
 - The two decoders (Python `py/decode.py`, Rust `fuzz-targets/src/lib.rs`) must stay identical; a mismatch would show
   up as a false difference, not as a missed one.
 
@@ -152,9 +153,28 @@ seed 41: 150 conversations, 6,150 steps) showed no difference.
 
 ### Limits
 
-- Not copied (listed in `rust/server/README.md`): chat and the AI helper, PostgreSQL, `/docs`, IDNA email domains,
+- Not copied (listed in `rust/server/README.md`): PostgreSQL, `/docs`, IDNA email domains,
   fractional negative timestamps, one integer quirk (`0-0`), UTF-16 JSON, the exact nesting depth.
 - Rate limits were raised for the fuzz runs; the limiter code is a port but its timing is not compared.
 - The conversations are random and about half of the steps stop at login (401); passwords are hashed with the
   real parameters, which is why a long run takes minutes.
 - Comparison is by status, content type, `Retry-After` and body; response headers other than those are not compared.
+
+## Phase 3, chat slice (2026-12-08)
+
+| Claim | Evidence | Level |
+|---|---|---|
+| The chat request gives the same errors (type, place, message) and the same JSON for the AI service; the AI answer is accepted or refused alike | `test_chat_equiv.py`, 20,000 examples each | evidence (sampled) |
+| An email address gets the same verdict and the same refusal reason | `test_validate_equiv.py`, 20,000 examples; exceptions in `server/README.md` | evidence (sampled) |
+| Random conversations with chat give the same answers on both servers | 400 conversations (16,400 steps, seed 11) and 100 (seed 5), 0 differences; the AI service is the e2e suite's fake one | evidence (sampled) |
+| The fuzzer can see a chat difference | a backend that never saves the history is found in the 5th conversation | planted bug |
+
+Found by the cold review, each fix with a test that fails without it: redirects were followed (the service token could
+reach another host), the status check could take 8 s, an unknown host answered 502 instead of 503, a Start over during
+the save could bring the chat back, the two history lines were not saved in one transaction.
+
+Found while fixing: the equivalence environment installed newer pydantic and email-validator than the backend runs
+(now pinned to `backend/uv.lock`); an address over 254 bytes was accepted; and, at 20,000 examples, number text with
+both spaces and `_`, ties when printing a float, the message for an infinite date, and a huge negative float as a count.
+
+Not shown: a run against a real model.

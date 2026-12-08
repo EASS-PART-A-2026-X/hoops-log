@@ -62,13 +62,9 @@ def mask(value, fields):
     return value
 
 
-KEEP_MSG = True
-
-
-def loosen_422(result: dict, keep_msg: bool | None = None) -> dict:
+def loosen_422(result: dict, keep_msg: bool = True) -> dict:
     """For a 422, keep each error's type, location and message text (the browser shows the message to the
     player); the echo of the input and the `ctx` details are allowed to differ between implementations."""
-    keep_msg = KEEP_MSG if keep_msg is None else keep_msg
     body = result.get("body")
     if result.get("status") == 422 and isinstance(body, dict) and isinstance(body.get("detail"), list):
         fields = ("type", "loc", "msg") if keep_msg else ("type", "loc")

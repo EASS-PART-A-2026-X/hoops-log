@@ -29,10 +29,14 @@ pub fn float_lax(v: &Value) -> Verdict<f64> {
 
 /// What pydantic does with a string for a float: trim Unicode white space (not U+001C..U+001F,
 /// unlike Python's `strip`), allow a single `_` anywhere except first, last or next to another
-/// `_`, then the usual decimal syntax (`+5`, `.5`, `5.`, `1e1`, `inf`, `nan`).
+/// `_` (and only when there was nothing to trim), then the usual decimal syntax (`+5`, `.5`, `5.`, `1e1`, `inf`, `nan`).
 fn float_from_str(s: &[u32]) -> Option<f64> {
     let text: String = s.iter().map(|&c| char::from_u32(c)).collect::<Option<String>>()?;
-    let chars: Vec<char> = text.trim().chars().collect();
+    let trimmed = text.trim();
+    if trimmed.len() != text.len() && trimmed.contains('_') {
+        return None;
+    }
+    let chars: Vec<char> = trimmed.chars().collect();
     let mut cleaned = String::with_capacity(chars.len());
     for (i, &c) in chars.iter().enumerate() {
         if c == '_' {
@@ -178,6 +182,12 @@ pub fn days_from_civil(y: i32, m: u32, d: u32) -> i64 {
     let doy = (153 * mp + 2) / 5 + d as i64 - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146097 + doe - 719468
+}
+
+/// A game date may be at most one day after `today` (the player's clock can be ahead of the server's).
+pub fn not_too_far_ahead(d: Date, today: Date) -> Result<Date, &'static str> {
+    let limit = civil_from_days(days_from_civil(today.year, today.month, today.day) + 1);
+    if d > limit { Err("value_error") } else { Ok(d) }
 }
 
 pub fn civil_from_days(z: i64) -> Date {
@@ -432,7 +442,7 @@ pub fn int_lax(v: &Value) -> Verdict<i128> {
         Value::Float(f) if !f.is_finite() => Err("finite_number"),
         Value::Float(f) if f.fract() != 0.0 => Err("int_from_float"),
         // a whole number beyond 64 bits cannot be an int here
-        Value::Float(f) if !(-9.223372036854775808e18..9.223372036854775808e18).contains(f) => Err("int_parsing_size"),
+        Value::Float(f) if f.abs() >= 9.223372036854775808e18 => Err("int_parsing_size"),
         Value::Float(f) => Ok(*f as i128),
         Value::Str(s) => {
             let text: Option<String> = s.iter().map(|&c| char::from_u32(c)).collect();

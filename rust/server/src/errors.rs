@@ -1,6 +1,6 @@
 //! Error answers in FastAPI's shapes: `{"detail": "..."}` for refusals and the list of
-//! `{type, loc, msg, input}` for validation. The wording of `msg` is close to pydantic's but is not
-//! promised to be identical; `type` and `loc` are (that is what the equivalence checks compare).
+//! `{type, loc, msg, input}` for validation. `type`, `loc` and `msg` are copied from pydantic and compared
+//! by the equivalence checks (the browser shows `msg`); `input` is not compared and `ctx` is left out.
 
 use crate::out::{J, obj, s};
 

@@ -19,13 +19,14 @@ pub const RATE_WINDOW: f64 = 60.0;
 
 /// Requests per minute (AI_RATE_LIMIT); any other value means the default.
 pub fn rate_limit_from_env() -> usize {
-    match std::env::var("AI_RATE_LIMIT") {
-        Ok(raw) if !raw.is_empty() && raw.bytes().all(|b| b.is_ascii_digit()) => match raw.parse::<usize>() {
-            Ok(n) if n >= 1 => n,
-            _ => DEFAULT_RATE_LIMIT,
-        },
-        _ => DEFAULT_RATE_LIMIT,
-    }
+    rate_limit(std::env::var("AI_RATE_LIMIT").ok().as_deref())
+}
+
+fn rate_limit(raw: Option<&str>) -> usize {
+    raw.filter(|r| r.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|r| r.parse::<usize>().ok())
+        .filter(|n| *n >= 1)
+        .unwrap_or(DEFAULT_RATE_LIMIT)
 }
 
 /// Where the AI service listens (AI_SERVICE_URL), without a trailing slash.
@@ -38,42 +39,56 @@ pub fn ai_token() -> Option<String> {
     std::env::var("AI_SERVICE_TOKEN").ok().filter(|t| !t.is_empty())
 }
 
-/// What went wrong talking to the AI service, in the three kinds the API tells apart.
+/// What went wrong talking to the AI service, in the three kinds the API tells apart. The text is for the log.
 #[derive(Debug, PartialEq, Eq)]
 pub enum CallError {
     /// Could not connect (or connecting took too long): 503.
-    Unreachable,
+    Unreachable(String),
     /// Connected, but no answer in time: 504.
-    TimedOut,
+    TimedOut(String),
     /// Anything else: 502.
-    Failed,
+    Failed(String),
 }
 
-fn agent(read_timeout: Duration) -> ureq::Agent {
+/// No redirects: the service token must not travel to another host, and the Python backend follows none
+/// (a 3xx comes back as an ordinary status).
+fn agent(connect: Duration, total: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
-        .timeout_connect(Some(CONNECT_TIMEOUT))
-        .timeout_global(Some(read_timeout + CONNECT_TIMEOUT))
+        .timeout_connect(Some(connect))
+        .timeout_global(Some(total))
+        .max_redirects(0)
         .http_status_as_error(false)
         .build()
         .into()
 }
 
+/// Did this I/O error happen before there was a connection? (`httpx.ConnectError` in the Python backend.)
+/// A failed name lookup has no error kind of its own, only the standard library's message.
+fn never_connected(io: &std::io::Error) -> bool {
+    use std::io::ErrorKind::*;
+    matches!(io.kind(), ConnectionRefused | HostUnreachable | NetworkUnreachable | NetworkDown | AddrNotAvailable)
+        || io.to_string().starts_with("failed to lookup address")
+}
+
 fn classify(e: &ureq::Error) -> CallError {
     use ureq::Error::*;
+    let why = e.to_string();
     match e {
-        ConnectionFailed | HostNotFound => CallError::Unreachable,
-        Timeout(t) if matches!(t, ureq::Timeout::Connect | ureq::Timeout::Resolve) => CallError::Unreachable,
-        Timeout(_) => CallError::TimedOut,
-        Io(io) if io.kind() == std::io::ErrorKind::TimedOut => CallError::TimedOut,
-        Io(io) if io.kind() == std::io::ErrorKind::ConnectionRefused => CallError::Unreachable,
-        _ => CallError::Failed,
+        ConnectionFailed | HostNotFound | Tls(_) | Rustls(_) => CallError::Unreachable(why),
+        Timeout(t) if matches!(t, ureq::Timeout::Connect | ureq::Timeout::Resolve) => CallError::Unreachable(why),
+        Timeout(_) => CallError::TimedOut(why),
+        Io(io) if io.kind() == std::io::ErrorKind::TimedOut => CallError::TimedOut(why),
+        Io(io) if never_connected(io) => CallError::Unreachable(why),
+        _ => CallError::Failed(why),
     }
 }
 
 /// `POST {ai}/chat`: the status and at most `MAX_REPLY_BYTES + 1` bytes of the answer (one more than allowed, so
 /// the caller can tell "too big" from "just right").
-pub fn post_chat(body: &str) -> Result<(u16, Vec<u8>), CallError> {
-    let mut request = agent(READ_TIMEOUT).post(format!("{}/chat", ai_url())).header("Content-Type", "application/json");
+pub fn post_chat(base: &str, body: &str) -> Result<(u16, Vec<u8>), CallError> {
+    let mut request = agent(CONNECT_TIMEOUT, CONNECT_TIMEOUT + READ_TIMEOUT)
+        .post(format!("{base}/chat"))
+        .header("Content-Type", "application/json");
     if let Some(token) = ai_token() {
         request = request.header("X-Service-Token", token);
     }
@@ -82,15 +97,15 @@ pub fn post_chat(body: &str) -> Result<(u16, Vec<u8>), CallError> {
     let mut bytes = Vec::new();
     let mut reader = response.body_mut().as_reader();
     (&mut reader).take(MAX_REPLY_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|e| match e.kind() {
-        std::io::ErrorKind::TimedOut => CallError::TimedOut,
-        _ => CallError::Failed,
+        std::io::ErrorKind::TimedOut => CallError::TimedOut(e.to_string()),
+        _ => CallError::Failed(e.to_string()),
     })?;
     Ok((status, bytes))
 }
 
 /// Does the AI service answer its health check with a model set?
-pub fn has_a_model() -> bool {
-    let Ok(mut response) = agent(STATUS_TIMEOUT).get(format!("{}/health", ai_url())).call() else { return false };
+pub fn has_a_model(base: &str) -> bool {
+    let Ok(mut response) = agent(STATUS_TIMEOUT, STATUS_TIMEOUT).get(format!("{base}/health")).call() else { return false };
     if response.status().as_u16() != 200 {
         return false;
     }
@@ -167,8 +182,60 @@ mod tests {
 
     #[test]
     fn the_limit_comes_from_the_environment_or_is_ten() {
-        // not set / not a positive whole number: the default (the real variable is left alone here)
-        assert_eq!(DEFAULT_RATE_LIMIT, 10);
+        assert_eq!(rate_limit(Some("5")), 5);
+        for raw in [None, Some(""), Some("0"), Some("-1"), Some("+5"), Some("abc")] {
+            assert_eq!(rate_limit(raw), 10, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn an_unknown_host_or_a_closed_port_is_unreachable() {
+        // port 9 on this machine: nothing listens there; `.invalid` never resolves
+        for base in ["http://ai.invalid:8001", "http://127.0.0.1:9"] {
+            let got = post_chat(base, "{}");
+            assert!(matches!(got, Err(CallError::Unreachable(_))), "{base}: {got:?}");
+        }
+        for kind in [std::io::ErrorKind::HostUnreachable, std::io::ErrorKind::NetworkUnreachable] {
+            assert!(matches!(classify(&ureq::Error::Io(kind.into())), CallError::Unreachable(_)), "{kind:?}");
+        }
+        assert!(matches!(classify(&ureq::Error::Io(std::io::ErrorKind::ConnectionReset.into())), CallError::Failed(_)));
+    }
+
+    /// Answers one request with `answer`; the request's head comes back on the channel.
+    fn one_answer(answer: String) -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (seen, head) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut buffer = [0u8; 4096];
+                let n = stream.read(&mut buffer).unwrap();
+                let _ = seen.send(String::from_utf8_lossy(&buffer[..n]).into_owned());
+                let _ = stream.write_all(answer.as_bytes());
+            }
+        });
+        (base, head)
+    }
+
+    #[test]
+    fn a_redirect_is_not_followed() {
+        let (other, other_seen) = one_answer("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into());
+        let moved = format!("HTTP/1.1 307 Temporary Redirect\r\nLocation: {other}/chat\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let (base, _seen) = one_answer(moved);
+        assert_eq!(post_chat(&base, "{}").unwrap().0, 307);
+        assert!(!has_a_model(&base));
+        assert!(other_seen.try_recv().is_err(), "the second host was called");
+    }
+
+    #[test]
+    fn the_status_check_gives_up_after_three_seconds() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); // accepts, never answers
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let started = Instant::now();
+        assert!(!has_a_model(&base));
+        assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
     }
 
     #[test]
@@ -179,7 +246,8 @@ mod tests {
         }
         assert!(!l.allow_at(10.0, 3));
         assert!(l.allow_at(60.5, 3)); // the first call is a minute old
-        assert!(!l.allow_at(61.0, 3) || l.calls.len() <= 3);
+        assert!(l.allow_at(61.0, 3)); // and now the second
+        assert!(!l.allow_at(61.5, 3));
     }
 
     #[test]

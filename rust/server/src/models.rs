@@ -2,7 +2,7 @@
 //! in the order pydantic runs them (fields in the order the model declares them, then fields
 //! nobody declared), built on the field checks in `hoops_core::validate`.
 
-use hoops_core::email::validate_email;
+use hoops_core::email;
 use hoops_core::messages::{self, Ctx};
 use hoops_core::names;
 use hoops_core::pyjson::Value;
@@ -74,11 +74,6 @@ pub fn today() -> Date {
     Date { year: d.year(), month: d.month(), day: d.day() }
 }
 
-fn not_too_far_ahead(d: Date) -> Result<Date, &'static str> {
-    let limit = validate::civil_from_days(validate::days_from_civil(today().year, today().month, today().day) + 1);
-    if d > limit { Err("value_error") } else { Ok(d) }
-}
-
 fn x_field(v: &Value) -> Result<f64, &'static str> {
     validate::float_lax(v).and_then(|f| validate::bounded(f, 0.0, 50.0))
 }
@@ -86,7 +81,7 @@ fn y_field(v: &Value) -> Result<f64, &'static str> {
     validate::float_lax(v).and_then(|f| validate::bounded(f, 0.0, 47.0))
 }
 fn date_field(v: &Value) -> Result<Date, &'static str> {
-    validate::date_lax(v).and_then(not_too_far_ahead)
+    validate::date_lax(v).and_then(|d| validate::not_too_far_ahead(d, today()))
 }
 fn note_field(v: &Value) -> Result<String, &'static str> {
     let s = validate::str_stripped(v)?;
@@ -222,10 +217,10 @@ pub fn register(o: &Obj, whole: &Value) -> Result<Register, Vec<VErr>> {
         None => missing("email", &mut errors),
         Some(v) => match validate::str_raw(v) {
             Err(t) => errors.push(err_msg(t, "email", v, plain(t, &messages::NONE))),
-            Ok(s) => match validate_email(&text(&s)) {
-                Some(e) => email = Some(e),
+            Ok(s) => match email::check(&text(&s)) {
+                Ok(e) => email = Some(e),
                 // a custom pydantic error: the message has no "Value error, " in front
-                None => errors.push(err_msg("value_error", "email", v, format!("value is not a valid email address: {}", hoops_core::email::reason(&text(&s))))),
+                Err(reason) => errors.push(err_msg("value_error", "email", v, format!("value is not a valid email address: {reason}"))),
             },
         },
     }

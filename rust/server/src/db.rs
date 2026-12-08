@@ -1,5 +1,5 @@
 //! The database: SQLite through rusqlite, the same tables as the Python backend
-//! (`account`, `auth_token`, `shot`), so the two servers could share a file format.
+//! (`account`, `auth_token`, `shot`, `chatline`), so the two servers could share a file format.
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -166,8 +166,9 @@ pub fn forget(c: &Connection, key: &str) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Save new lines for an account and keep only the newest `KEEP_LINES`.
+/// Save new lines for an account and keep only the newest `KEEP_LINES`: all of it, or none.
 pub fn remember(c: &Connection, key: &str, lines: &[(&str, &str)], now: &str) -> rusqlite::Result<()> {
+    let c = c.unchecked_transaction()?;
     for (role, text) in lines {
         c.execute("INSERT INTO chatline (player_key, role, text, created_at) VALUES (?1, ?2, ?3, ?4)", params![key, role, text, now])?;
     }
@@ -175,5 +176,18 @@ pub fn remember(c: &Connection, key: &str, lines: &[(&str, &str)], now: &str) ->
         "DELETE FROM chatline WHERE player_key = ?1 AND id < (SELECT MIN(id) FROM (SELECT id FROM chatline WHERE player_key = ?1 ORDER BY id DESC LIMIT ?2))",
         params![key, KEEP_LINES],
     )?;
-    Ok(())
+    c.commit()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_lines_of_a_chat_are_saved_or_neither() {
+        let c = open(":memory:").unwrap();
+        c.execute_batch("CREATE TRIGGER no_deni BEFORE INSERT ON chatline WHEN NEW.role = 'deni' BEGIN SELECT RAISE(ABORT, 'full'); END").unwrap();
+        assert!(remember(&c, "ana", &[("user", "hi"), ("deni", "hello")], "2026-12-08T00:00:00Z").is_err());
+        assert!(history(&c, "ana").unwrap().is_empty());
+    }
 }

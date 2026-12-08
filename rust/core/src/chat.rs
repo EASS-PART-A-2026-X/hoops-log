@@ -3,7 +3,7 @@
 //! type and the path of each error (`messages.0.text`, `stats.zones.2.zone`). Compared with the real models
 //! in `rust/equiv/tests/test_chat_equiv.py`.
 
-use crate::messages::{self, Ctx};
+use crate::messages;
 use crate::pyjson::Value;
 use crate::text::printable_text;
 use crate::validate::{self, Date};
@@ -48,14 +48,12 @@ fn issue(typ: &'static str, loc: Vec<Loc>, input: &Value) -> Issue {
     Issue { typ, loc, input: input.clone() }
 }
 
-/// A nested model must be a JSON object (`model_attributes_type`: FastAPI validates with from_attributes); keys nobody declared are `extra_forbidden`.
-fn object<'a>(v: &'a Value, path: &[Loc], known: &[&str], issues: &mut Vec<Issue>) -> Option<&'a Obj> {
+/// A nested model must be a JSON object (`model_attributes_type`: FastAPI validates with from_attributes).
+fn object<'a>(v: &'a Value, path: &[Loc], issues: &mut Vec<Issue>) -> Option<&'a Obj> {
     let Value::Object(o) = v else {
         issues.push(issue("model_attributes_type", path.to_vec(), v));
         return None;
     };
-    // extras are reported after the fields: collect them now, push them at the end (see `finish`)
-    let _ = known;
     Some(o)
 }
 
@@ -130,7 +128,7 @@ pub struct Request {
 }
 
 fn turn(v: &Value, path: &[Loc], issues: &mut Vec<Issue>) -> Option<Turn> {
-    let o = object(v, path, &["role", "text"], issues)?;
+    let o = object(v, path, issues)?;
     let before = issues.len();
     let mut role = None;
     if let Some(r) = required(o, "role", path, v, issues) {
@@ -161,7 +159,7 @@ fn turn(v: &Value, path: &[Loc], issues: &mut Vec<Issue>) -> Option<Turn> {
 
 fn zone_stat(v: &Value, path: &[Loc], issues: &mut Vec<Issue>) -> Option<Zone> {
     const KNOWN: [&str; 5] = ["zone", "attempts", "made", "pct", "nba_pct"];
-    let o = object(v, path, &KNOWN, issues)?;
+    let o = object(v, path, issues)?;
     let before = issues.len();
     let mut zone = None;
     if let Some(z) = required(o, "zone", path, v, issues) {
@@ -214,7 +212,7 @@ fn zone_stat(v: &Value, path: &[Loc], issues: &mut Vec<Issue>) -> Option<Zone> {
 
 fn stats(v: &Value, path: &[Loc], issues: &mut Vec<Issue>) -> Option<Stats> {
     const KNOWN: [&str; 10] = ["player", "attempts", "made", "fg_pct", "three_attempts", "three_made", "three_pct", "zones", "nba_fg", "nba_three"];
-    let o = object(v, path, &KNOWN, issues)?;
+    let o = object(v, path, issues)?;
     let before = issues.len();
     let mut player = String::new();
     if let Some(p) = get(o, "player") {
@@ -368,10 +366,7 @@ fn proposal(v: &Value, path: &[Loc], today: Date, issues: &mut Vec<Issue>) -> Op
     }
     let mut game_date = None;
     if let Some(d) = required(o, "game_date", path, v, issues) {
-        let checked = validate::date_lax(d).and_then(|date| {
-            let limit = validate::civil_from_days(validate::days_from_civil(today.year, today.month, today.day) + 1);
-            if date > limit { Err("value_error") } else { Ok(date) }
-        });
+        let checked = validate::date_lax(d).and_then(|date| validate::not_too_far_ahead(date, today));
         game_date = checked.map_err(|t| issues.push(issue(t, at(path, "game_date"), d))).ok();
     }
     let text_field = |key: &str, issues: &mut Vec<Issue>| -> Option<String> {
@@ -636,6 +631,3 @@ impl Issue {
         }
     }
 }
-
-#[allow(dead_code)]
-fn _ctx_is_used(_: Ctx) {}

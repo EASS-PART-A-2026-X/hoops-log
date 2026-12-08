@@ -593,7 +593,7 @@ fn chat_status(app: &App, req: &Req) -> R<Resp> {
         Some(v) => v,
         None => {
             // asked without holding any lock: the AI service may take its three seconds
-            let v = ai::has_a_model();
+            let v = ai::has_a_model(&ai::ai_url());
             locked(&app.ai_status).set(v);
             v
         }
@@ -628,10 +628,21 @@ fn chat_post(app: &App, req: &Req) -> R<Resp> {
     }
     let key = user_key(&user);
     let generation = locked(&app.started_over).get(&key).copied();
-    let (status, bytes) = ai::post_chat(&request.to_json()).map_err(|e| match e {
-        ai::CallError::Unreachable => detail(503, UNAVAILABLE),
-        ai::CallError::TimedOut => detail(504, TIMED_OUT),
-        ai::CallError::Failed => detail(502, UNUSABLE),
+    // every failure is logged with its reason: the player only sees a general sentence
+    let unusable = |why: String| {
+        eprintln!("{why}");
+        detail(502, UNUSABLE)
+    };
+    let (status, bytes) = ai::post_chat(&ai::ai_url(), &request.to_json()).map_err(|e| match e {
+        ai::CallError::Unreachable(why) => {
+            eprintln!("AI service unreachable: {why}");
+            detail(503, UNAVAILABLE)
+        }
+        ai::CallError::TimedOut(why) => {
+            eprintln!("AI service timed out: {why}");
+            detail(504, TIMED_OUT)
+        }
+        ai::CallError::Failed(why) => unusable(format!("AI service call failed: {why}")),
     })?;
     match status {
         429 => return Err(detail(429, BUSY)),
@@ -639,24 +650,35 @@ fn chat_post(app: &App, req: &Req) -> R<Resp> {
         504 => return Err(detail(504, TIMED_OUT)),
         200 => {}
         other => {
-            eprintln!("AI service answered {other}");
-            return Err(detail(502, UNUSABLE));
+            let start: String = String::from_utf8_lossy(&bytes).chars().take(200).collect();
+            return Err(unusable(format!("AI service answered {other}: {start:?}")));
         }
     }
     if bytes.len() > ai::MAX_REPLY_BYTES {
-        return Err(detail(502, UNUSABLE));
+        return Err(unusable(format!("AI service sent more than {} bytes", ai::MAX_REPLY_BYTES)));
     }
     // never trust another program's answer: it must obey this server's own rules
-    let answer = pyjson::decode_utf8(&bytes)
+    let value = pyjson::decode_utf8(&bytes)
         .ok()
         .and_then(|cps| pyjson::parse(&cps).ok())
-        .and_then(|v| chat::reply(&v, models::today()).ok())
-        .ok_or_else(|| detail(502, UNUSABLE))?;
+        .ok_or_else(|| unusable("AI service sent an answer that is not JSON".into()))?;
+    let answer = chat::reply(&value, models::today()).map_err(|issues| {
+        // the kind and place of each problem, not the player's words
+        let found: Vec<String> = issues.iter().map(|i| format!("{} at {:?}", i.typ, i.loc)).collect();
+        unusable(format!("AI service sent an answer that breaks the rules: {}", found.join("; ")))
+    })?;
+    // The connection is taken BEFORE the marker is compared: a Start over marks first and deletes second, so it
+    // either shows here (nothing is saved) or deletes after these lines are in.
+    let conn = locked(&app.conn);
     // a Start over pressed while this was being answered: this chat is not saved
     if locked(&app.started_over).get(&key).copied() == generation {
+        #[cfg(test)]
+        if tests::SLOW_SAVE.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
         // only a conversation that worked is kept; keeping it is a bonus (a failure here still returns the reply)
         let lines = [("user", request.messages.last().map(|m| m.text.as_str()).unwrap_or("")), ("deni", answer.reply.as_str())];
-        if let Err(e) = db::remember(&locked(&app.conn), &key, &lines, &now_iso()) {
+        if let Err(e) = db::remember(&conn, &key, &lines, &now_iso()) {
             eprintln!("could not save the conversation: {e}");
         }
     }
@@ -744,6 +766,67 @@ mod tests {
         let r = handle(a, &req("POST", "/auth/register", None, Some(&body)));
         assert_eq!(r.status, 201, "{}", String::from_utf8_lossy(&r.body));
         text_of(field(&json(&r), "token"))
+    }
+
+    /// Set by the race test: a chat then waits between the Start over check and saving.
+    pub(super) static SLOW_SAVE: AtomicBool = AtomicBool::new(false);
+
+    /// A stand-in AI service for one chat, held back: it says when the request arrived and answers when told to.
+    fn held_ai() -> (u16, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (arrived, was_asked) = std::sync::mpsc::channel();
+        let (answer, may_answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 4096]).unwrap();
+            arrived.send(()).unwrap();
+            may_answer.recv().unwrap();
+            let body = r#"{"reply":"nice","proposals":[],"model":"fake"}"#;
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            stream.write_all(format!("{head}{body}").as_bytes()).unwrap();
+        });
+        (port, was_asked, answer)
+    }
+
+    fn history_after_a_chat_with_start_over(delay_before_start_over_ms: Option<u64>) -> String {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let (port, was_asked, answer) = held_ai();
+        point_at(port);
+        let a = app();
+        let t = register(&a, "ana");
+        std::thread::scope(|scope| {
+            let chat = scope.spawn(|| handle(&a, &req("POST", "/chat", Some(&t), Some(r#"{"messages":[{"role":"user","text":"hi"}]}"#))));
+            was_asked.recv().unwrap();
+            let start_over = || assert_eq!(handle(&a, &req("DELETE", "/chat/history", Some(&t), None)).status, 204);
+            match delay_before_start_over_ms {
+                None => {
+                    start_over();
+                    answer.send(()).unwrap();
+                }
+                Some(ms) => {
+                    answer.send(()).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                    start_over();
+                }
+            }
+            assert_eq!(chat.join().unwrap().status, 200);
+        });
+        String::from_utf8(handle(&a, &req("GET", "/chat/history", Some(&t), None)).body).unwrap()
+    }
+
+    #[test]
+    fn a_chat_started_over_while_in_flight_is_not_saved() {
+        assert_eq!(history_after_a_chat_with_start_over(None), r#"{"lines":[]}"#);
+    }
+
+    #[test]
+    fn a_start_over_while_a_chat_is_being_saved_still_forgets_it() {
+        SLOW_SAVE.store(true, Ordering::SeqCst);
+        let history = history_after_a_chat_with_start_over(Some(100));
+        SLOW_SAVE.store(false, Ordering::SeqCst);
+        assert_eq!(history, r#"{"lines":[]}"#);
     }
 
     #[test]

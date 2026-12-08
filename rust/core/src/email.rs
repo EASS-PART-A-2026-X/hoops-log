@@ -4,6 +4,9 @@
 //! ASCII addresses and for letters from other scripts, the length limits, the special-use top-level
 //! names, and the lower-casing the API applies. NOT covered (a documented difference): IDNA
 //! conversion of non-ASCII domains (`xn--` names are kept as typed, not turned back into letters).
+//! A refusal comes with the library's reason, decided at the same point as the refusal itself. Approximations
+//! in the reason only: an unusual character is shown as `U+XXXX` where the library prints its Unicode name,
+//! and a bracketed IP address always gets the "not allowed here" text.
 
 use unicode_general_category::{GeneralCategory as G, get_general_category};
 use unicode_normalization::UnicodeNormalization;
@@ -11,149 +14,310 @@ use unicode_normalization::UnicodeNormalization;
 const ATEXT: &str = "!#$%&'*+/=?^_`{|}~-";
 const SPECIAL_USE: [&str; 6] = ["arpa", "invalid", "local", "localhost", "onion", "test"];
 
+type Refusal<T> = Result<T, String>;
+
+fn refuse<T>(reason: impl Into<String>) -> Refusal<T> {
+    Err(reason.into())
+}
+
+fn category(c: char) -> G {
+    get_general_category(c)
+}
+
+/// A letter, number, punctuation mark or symbol (the categories the library calls safe).
+fn visible(c: char) -> bool {
+    use G::*;
+    !matches!(
+        category(c),
+        NonspacingMark | SpacingMark | EnclosingMark | SpaceSeparator | LineSeparator | ParagraphSeparator
+            | Control | Format | Surrogate | PrivateUse | Unassigned
+    )
+}
+
 fn letterlike(c: char) -> bool {
     use G::*;
     matches!(
-        get_general_category(c),
+        category(c),
         UppercaseLetter | LowercaseLetter | TitlecaseLetter | ModifierLetter | OtherLetter
             | NonspacingMark | SpacingMark | EnclosingMark | DecimalNumber | LetterNumber | OtherNumber
     )
 }
 
-/// The normalized, lower-cased address, or None when it is not a valid one.
-pub fn validate_email(text: &str) -> Option<String> {
-    if text.chars().count() > 2048 {
-        return None;
-    }
-    let mut value = text;
-    // "Name <a@b.com>": only the part in the angle brackets is the address
-    if let (Some(open), true) = (text.rfind('<'), text.trim_end().ends_with('>')) {
-        value = &text[open + 1..text.trim_end().len() - 1];
-    }
-    let email = value.trim();
-    if email.chars().any(|c| (c as u32) < 0x20 || c == '\u{7f}') {
-        return None;
-    }
-    let at = email.rfind('@')?;
-    let (local, domain) = (&email[..at], &email[at + 1..]);
-    if local.is_empty() || domain.is_empty() {
-        return None;
-    }
-    // local part
-    if local.starts_with('.') || local.ends_with('.') || local.contains("..") {
-        return None;
-    }
-    let local_ok = local.chars().all(|c| {
-        c == '.' || c.is_ascii_alphanumeric() || ATEXT.contains(c) || (!c.is_ascii() && letterlike(c))
-    });
-    if !local_ok {
-        return None;
-    }
-    // domain: NFKC and lower case, then each label
-    let domain: String = domain.nfkc().collect::<String>().to_lowercase();
-    if domain.len() > 253 || !domain.contains('.') {
-        return None;
-    }
-    let labels: Vec<&str> = domain.split('.').collect();
-    for label in &labels {
-        if label.is_empty() || label.len() > 63 || label.starts_with('-') || label.ends_with('-') {
-            return None;
-        }
-        if !label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || (!c.is_ascii() && letterlike(c))) {
-            return None;
-        }
-    }
-    let tld = labels.last()?;
-    // a top-level name that ends in a digit (`com1`, `a0`, `123`) is refused by email-validator (found by testing)
-    if tld.ends_with(|c: char| c.is_ascii_digit()) || SPECIAL_USE.contains(tld) {
-        return None;
-    }
-    Some(format!("{local}@{domain}").to_lowercase())
+/// ASCII characters allowed before the @-sign, and the dot.
+fn atext_or_dot(c: char) -> bool {
+    c == '.' || c == '_' || c.is_ascii_alphanumeric() || ATEXT.contains(c)
 }
 
+/// `safe_character_display` of the library.
 fn display(c: char) -> String {
-    if c == ' ' { "SPACE".to_string() } else { format!("'{c}'") }
+    match c {
+        '\\' => "\"\\\"".to_string(),
+        ' ' => "SPACE".to_string(),
+        '\'' => "\"'\"".to_string(),
+        c if visible(c) => format!("'{c}'"),
+        c if (c as u32) < 0xFFFF => format!("U+{:04X}", c as u32),
+        c => format!("U+{:08X}", c as u32),
+    }
 }
 
-/// The reason `email-validator` gives for refusing this address (the text after "value is not a valid email
-/// address: "); the same checks as `validate_email`, in the library's order. Best effort for the rarer reasons.
-pub fn reason(text: &str) -> String {
-    if text.chars().count() > 2048 {
-        return "the email address is too long".to_string();
+/// The bad characters, each once, sorted as the library sorts them.
+fn listed(chars: impl Iterator<Item = char>) -> Option<String> {
+    let set: std::collections::BTreeSet<String> = chars.map(display).collect();
+    if set.is_empty() { None } else { Some(set.into_iter().collect::<Vec<_>>().join(", ")) }
+}
+
+fn too_many(n: usize) -> String {
+    format!("({n} character{} too many)", if n > 1 { "s" } else { "" })
+}
+
+/// Python's `str.isspace`: Unicode white space plus the four information separators.
+fn py_space(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// pydantic's "Name <address>" pattern: the address between the brackets, or the text unchanged.
+fn pretty(value: &str) -> &str {
+    let t = value.trim_matches(py_space);
+    let Some(inner) = t.strip_suffix('>') else { return value };
+    let word = |c: char| c.is_alphanumeric() || c == '.' || c == '_' || ATEXT.contains(c);
+    let quoted = |name: &str| name.len() > 2 && name.starts_with('"') && name.ends_with('"');
+    let words = |name: &str| name.chars().all(|c| word(c) || py_space(c));
+    let opens: Vec<usize> = inner.match_indices('<').map(|(i, _)| i).collect();
+    let found = opens
+        .iter()
+        .rev()
+        .find(|&&i| quoted(inner[..i].trim_end_matches(py_space)))
+        .or_else(|| opens.iter().find(|&&i| words(&inner[..i])));
+    match found {
+        Some(&i) if i + 1 < inner.len() => &inner[i + 1..],
+        _ => value,
     }
-    let email = text.trim();
-    if email.chars().any(|c| (c as u32) < 0x20 || c == '\u{7f}') {
-        return "The email address contains invalid characters before the @-sign: CONTROL.".to_string();
+}
+
+/// Split before the first of `specials` that is not inside quotes.
+fn split_at<'a>(text: &'a str, specials: &[char]) -> Refusal<(&'a str, &'a str)> {
+    let (mut inside, mut escaped) = (false, false);
+    for (i, c) in text.char_indices() {
+        if inside {
+            if c == '\\' && !escaped {
+                escaped = true;
+            } else {
+                inside = !(c == '"' && !escaped);
+                escaped = false;
+            }
+        } else if c == '"' {
+            inside = true;
+        } else if specials.contains(&c) {
+            return Ok((&text[..i], &text[i..]));
+        }
     }
-    let Some(at) = email.rfind('@') else { return "An email address must have an @-sign.".to_string() };
-    let (local, domain) = (&email[..at], &email[at + 1..]);
+    if text.contains('\u{ff20}') {
+        return refuse("The email address has the \"full-width\" at-sign (@) character instead of a regular at-sign.");
+    }
+    if text.contains('\u{fe6b}') {
+        return refuse("The email address has the \"small commercial at\" character instead of a regular at-sign.");
+    }
+    refuse("An email address must have an @-sign.")
+}
+
+fn unquote(text: &str) -> Refusal<(String, bool)> {
+    let (mut quoted, mut escaped) = (false, false);
+    let mut value = String::new();
+    for (i, c) in text.char_indices() {
+        if !quoted {
+            if i == 0 && c == '"' {
+                quoted = true;
+            } else {
+                value.push(c);
+            }
+        } else if escaped {
+            value.push(c);
+            escaped = false;
+        } else if c == '\\' {
+            escaped = true;
+        } else if c == '"' {
+            if i + 1 != text.len() {
+                let rest = text[i + 1..].chars().map(display).collect::<Vec<_>>().join(", ");
+                return refuse(format!("Extra character(s) found after close quote: {rest}"));
+            }
+            break;
+        } else {
+            value.push(c);
+        }
+    }
+    Ok((value, quoted))
+}
+
+fn unsafe_chars(s: &str, allow_space: bool) -> Refusal<()> {
+    let bad: std::collections::BTreeSet<char> = s
+        .chars()
+        .enumerate()
+        .filter(|&(i, c)| {
+            use G::*;
+            match category(c) {
+                NonspacingMark | SpacingMark | EnclosingMark => i == 0,
+                SpaceSeparator => !allow_space,
+                _ => !visible(c),
+            }
+        })
+        .map(|(_, c)| c)
+        .collect();
+    if bad.is_empty() {
+        return Ok(());
+    }
+    let shown = bad.into_iter().map(display).collect::<Vec<_>>().join(", ");
+    refuse(format!("The email address contains unsafe characters: {shown}."))
+}
+
+fn local_part(local: &str, quoted: bool) -> Refusal<()> {
     if local.is_empty() {
-        return "There must be something before the @-sign.".to_string();
+        return refuse("There must be something before the @-sign.");
     }
-    if domain.is_empty() {
-        return "There must be something after the @-sign.".to_string();
+    let allowed = |c: char| atext_or_dot(c) || !c.is_ascii();
+    let dot_atom = local.split('.').all(|atom| !atom.is_empty() && atom.chars().all(allowed));
+    if dot_atom {
+        return unsafe_chars(local, false);
     }
-    if local.starts_with('.') {
-        return "An email address cannot start with a period.".to_string();
+    if quoted {
+        if let Some(bad) = listed(local.chars().filter(|&c| c.is_ascii() && !(' '..='~').contains(&c))) {
+            return refuse(format!("The email address contains invalid characters in quotes before the @-sign: {bad}."));
+        }
+        return unsafe_chars(local, true);
+    }
+    if let Some(bad) = listed(local.chars().filter(|&c| !allowed(c))) {
+        return refuse(format!("The email address contains invalid characters before the @-sign: {bad}."));
     }
     if local.ends_with('.') {
-        return "An email address cannot have a period immediately before the @-sign.".to_string();
+        return refuse("An email address cannot have a period immediately before the @-sign.");
     }
-    if local.contains("..") {
-        return "An email address cannot have two periods in a row.".to_string();
+    if local.starts_with('.') {
+        return refuse("An email address cannot start with a period.");
     }
-    let bad: Vec<String> = local
-        .chars()
-        .filter(|c| !(*c == '.' || c.is_ascii_alphanumeric() || ATEXT.contains(*c) || (!c.is_ascii() && letterlike(*c))))
-        .map(display)
-        .collect();
-    if !bad.is_empty() {
-        let mut seen = Vec::new();
-        for b in bad {
-            if !seen.contains(&b) {
-                seen.push(b);
-            }
+    refuse("An email address cannot have two periods in a row.")
+}
+
+/// The normalized domain (NFKC and lower case), checked label by label.
+fn domain_name(domain: &str) -> Refusal<String> {
+    let hostname = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.' || !c.is_ascii();
+    let invalid = |bad: String| format!("The part after the @-sign contains invalid characters: {bad}.");
+    if let Some(bad) = listed(domain.chars().filter(|&c| !hostname(c))) {
+        return Err(invalid(bad));
+    }
+    unsafe_chars(domain, false)?;
+    let domain: String = domain.nfkc().collect::<String>().to_lowercase().replace('\u{3002}', ".");
+    if let Some(bad) = listed(domain.chars().filter(|&c| !hostname(c))) {
+        return refuse(format!("The part after the @-sign contains invalid characters after Unicode normalization: {bad}."));
+    }
+    let after = "immediately after the @-sign.";
+    for (broken, reason) in [
+        (domain.ends_with('.'), "An email address cannot end with a period.".to_string()),
+        (domain.starts_with('.'), format!("An email address cannot have a period {after}")),
+        (domain.contains(".."), "An email address cannot have two periods in a row.".to_string()),
+        (domain.ends_with('-'), "An email address cannot end with a hyphen.".to_string()),
+        (domain.starts_with('-'), format!("An email address cannot have a hyphen {after}")),
+        (domain.contains(".-") || domain.contains("-."), "An email address cannot have a period and a hyphen next to each other.".to_string()),
+    ] {
+        if broken {
+            return Err(reason);
         }
-        return format!("The email address contains invalid characters before the @-sign: {}.", seen.join(", "));
-    }
-    let domain: String = domain.nfkc().collect::<String>().to_lowercase();
-    if domain.starts_with('-') {
-        return "An email address cannot have a hyphen immediately after the @-sign.".to_string();
-    }
-    if domain.starts_with('.') {
-        return "An email address cannot have a period immediately after the @-sign.".to_string();
-    }
-    if domain.contains("..") {
-        return "An email address cannot have two periods in a row.".to_string();
-    }
-    if !domain.contains('.') {
-        return "The part after the @-sign is not valid. It should have a period.".to_string();
     }
     for label in domain.split('.') {
-        if label.len() > 63 {
-            return format!("After the @-sign, periods cannot be separated by so many characters ({} characters too many).", label.len() - 63);
+        let c: Vec<char> = label.chars().take(4).collect();
+        if c.len() == 4 && c[2] == '-' && c[3] == '-' && !(c[0] == 'x' && c[1] == 'n') {
+            return refuse("An email address cannot have two letters followed by two dashes immediately after the @-sign or after a period, except Punycode.");
         }
     }
-    if domain.ends_with('.') {
-        return "An email address cannot end with a period.".to_string();
-    }
-    let bad: Vec<String> = domain
-        .chars()
-        .filter(|c| !(c.is_ascii_alphanumeric() || *c == '-' || *c == '.' || (!c.is_ascii() && letterlike(*c))))
-        .map(display)
-        .collect();
-    if !bad.is_empty() {
-        return format!("The part after the @-sign contains invalid characters: {}.", bad.join(", "));
-    }
-    if domain.split('.').any(|l| l.ends_with('-')) {
-        return "An email address cannot have a hyphen immediately before the period.".to_string();
-    }
-    let tld = domain.rsplit('.').next().unwrap_or("");
-    if SPECIAL_USE.contains(&tld) {
-        return "The part after the @-sign is a special-use or reserved name that cannot be used with email.".to_string();
+    if let Some(bad) = listed(domain.chars().filter(|&c| !c.is_ascii() && !letterlike(c))) {
+        return Err(invalid(bad));
     }
     if domain.len() > 253 {
-        return format!("The email address is too long after the @-sign ({} characters too many).", domain.len() - 253);
+        return refuse(format!("The email address is too long after the @-sign {}.", too_many(domain.len() - 253)));
     }
-    "The part after the @-sign is not valid. It is not within a valid top-level domain.".to_string()
+    if let Some(label) = domain.split('.').find(|l| l.len() > 63) {
+        return refuse(format!("After the @-sign, periods cannot be separated by so many characters {}.", too_many(label.len() - 63)));
+    }
+    if !domain.contains('.') {
+        return refuse("The part after the @-sign is not valid. It should have a period.");
+    }
+    if domain.ends_with(|c: char| c.is_ascii() && !c.is_ascii_alphabetic()) {
+        return refuse("The part after the @-sign is not valid. It is not within a valid top-level domain.");
+    }
+    if SPECIAL_USE.iter().any(|d| domain.rsplit('.').next() == Some(*d)) {
+        return refuse("The part after the @-sign is a special-use or reserved name that cannot be used with email.");
+    }
+    Ok(domain)
+}
+
+fn total_length(address: &str, after: Option<&str>) -> Refusal<()> {
+    if address.len() <= 254 {
+        return Ok(());
+    }
+    let diff = address.len() - 254;
+    let s = if diff > 1 { "s" } else { "" };
+    let reason = match after {
+        Some(what) => format!("{what} ({diff} byte{s} too many)"),
+        None if address.is_ascii() => too_many(diff),
+        None => {
+            let widest = address.chars().map(char::len_utf8).max().unwrap_or(1);
+            let least = (diff / widest).max(1);
+            if least == diff { format!("({diff} character{s} too many)") } else { format!("({least}-{diff} character{s} too many)") }
+        }
+    };
+    refuse(format!("The email address is too long {reason}."))
+}
+
+/// The normalized, lower-cased address, or the reason `email-validator` gives for refusing it (the text after
+/// "value is not a valid email address: ").
+pub fn check(text: &str) -> Result<String, String> {
+    if text.chars().count() > 2048 {
+        return refuse("Length must not exceed 2048 characters");
+    }
+    if text.contains(['\r', '\n']) {
+        return refuse("Carriage return and line feed characters are not allowed");
+    }
+    let email = pretty(text).trim_matches(py_space);
+    let (mut local, mut domain) = split_at(email, &['@', '<'])?;
+    let mut display_name = false;
+    if domain.starts_with('<') {
+        display_name = true;
+        let (name, quoted) = unquote(local.trim_end_matches(py_space))?;
+        if !quoted {
+            if let Some(bad) = listed(name.chars().filter(|&c| (!atext_or_dot(c) && c != ' ') || c == '.')) {
+                return refuse(format!("The display name contains invalid characters when not quoted: {bad}."));
+            }
+        }
+        unsafe_chars(&name, true)?;
+        if !domain.contains('>') {
+            return refuse("An open angle bracket at the start of the email address has to be followed by a close angle bracket at the end.");
+        }
+        let Some(address) = domain.trim_end_matches(' ').strip_suffix('>') else {
+            return refuse("There can't be anything after the email address.");
+        };
+        (local, domain) = split_at(address[1..].trim_end_matches('>'), &['@'])?;
+    }
+    let domain = domain.strip_prefix('@').unwrap_or(domain);
+    let (local, quoted) = unquote(local)?;
+    local_part(&local, quoted)?;
+    if quoted {
+        return refuse("Quoting the part before the @-sign is not allowed here.");
+    }
+    if domain.is_empty() {
+        return refuse("There must be something after the @-sign.");
+    }
+    if domain.starts_with('[') && domain.ends_with(']') {
+        return refuse("A bracketed IP address after the @-sign is not allowed here.");
+    }
+    let normalized_domain = domain_name(domain)?;
+    let normalized = format!("{local}@{normalized_domain}");
+    total_length(&format!("{local}@{domain}"), None)?;
+    total_length(&normalized, Some("after normalization"))?;
+    if display_name {
+        return refuse("A display name and angle brackets around the email address are not permitted here.");
+    }
+    Ok(normalized.to_lowercase())
+}
+
+/// The normalized, lower-cased address, or None when it is not a valid one.
+pub fn validate_email(text: &str) -> Option<String> {
+    check(text).ok()
 }
