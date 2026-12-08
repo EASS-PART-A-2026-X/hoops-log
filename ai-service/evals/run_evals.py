@@ -182,6 +182,8 @@ def render_markdown(meta: dict, summary: dict, flow: dict) -> str:
     lines += [f"- **Condition:** {meta['condition']}"]
     for key in ("settings", "git_commit", "dataset_sha", "prompt_sha", "cases"):
         lines.append(f"- **{key}:** {meta[key]}")
+    if "rescored" in meta:
+        lines.append(f"- **rescored:** {meta['rescored']}")
     lines += [
         (
             f"- **versions:** pydantic-ai {meta['pydantic_ai']}, "
