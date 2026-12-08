@@ -31,7 +31,7 @@ format are copied from the Python backend and checked against it (see `../VERIFI
 
 | Area | Difference |
 |---|---|
-| AI service calls | No redirects are followed, as in Python. The status check has 3 s in all (Python: 3 s for each step of the call). "Never connected" (503 rather than 502) is told from the kind of error, and a failed name lookup from the standard library's message. |
+| AI service calls | No redirects are followed, as in Python. The status check has 3 s in all (Python: 3 s for each step of the call). "Never connected" (503 rather than 502) is told from the kind of error, and a failed name lookup from the standard library's message. A failed TLS handshake (bad certificate, not a TLS server) is 503 too, but a connection reset in the middle of the handshake is 502 here and 503 in Python. |
 | Database | SQLite only. A `postgresql://` address is refused. |
 | 422 answers | `type`, `loc` and `msg` of each error are copied and compared; `ctx` is left out and the echoed `input` is not compared. |
 | API docs | `/docs`, `/redoc` and `/openapi.json` are not served (404). |

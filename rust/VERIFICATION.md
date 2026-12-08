@@ -165,7 +165,7 @@ seed 41: 150 conversations, 6,150 steps) showed no difference.
 | Claim | Evidence | Level |
 |---|---|---|
 | The chat request gives the same errors (type, place, message) and the same JSON for the AI service; the AI answer is accepted or refused alike | `test_chat_equiv.py`, 20,000 examples each | evidence (sampled) |
-| An email address gets the same verdict and the same refusal reason | `test_validate_equiv.py`, 20,000 examples; exceptions in `server/README.md` | evidence (sampled) |
+| An email address gets the same verdict and the same refusal reason | `test_validate_equiv.py` on the characters and shapes its generators draw (40,000 examples); inputs outside them are not covered, and the known exceptions are in `server/README.md` | evidence (sampled) |
 | Random conversations with chat give the same answers on both servers | 400 conversations (16,400 steps, seed 11) and 100 (seed 5), 0 differences; the AI service is the e2e suite's fake one | evidence (sampled) |
 | The fuzzer can see a chat difference | a backend that never saves the history is found in the 5th conversation | planted bug |
 

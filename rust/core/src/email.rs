@@ -34,6 +34,65 @@ fn visible(c: char) -> bool {
     )
 }
 
+fn mark(c: char) -> bool {
+    matches!(category(c), G::NonspacingMark | G::SpacingMark | G::EnclosingMark)
+}
+
+/// RFC 3492, as used in `xn--` labels: only the encoded form's text is needed (its length and last character).
+fn punycode(label: &str) -> String {
+    let digit = |d: u32| char::from(if d < 26 { b'a' + d as u8 } else { b'0' + (d - 26) as u8 });
+    let input: Vec<u32> = label.chars().map(u32::from).collect();
+    let mut out: String = label.chars().filter(char::is_ascii).collect();
+    let basic = out.len() as u32;
+    if basic > 0 {
+        out.push('-');
+    }
+    let (mut n, mut delta, mut bias, mut done) = (128u32, 0u32, 72u32, basic);
+    while (done as usize) < input.len() {
+        let next = input.iter().copied().filter(|&c| c >= n).min().unwrap_or(n);
+        delta = delta.saturating_add((next - n).saturating_mul(done + 1));
+        n = next;
+        for &c in &input {
+            if c < n {
+                delta = delta.saturating_add(1);
+            }
+            if c != n {
+                continue;
+            }
+            let (mut q, mut k) = (delta, 36);
+            loop {
+                let t = if k <= bias { 1 } else { (k - bias).min(26) };
+                if q < t {
+                    break;
+                }
+                out.push(digit(t + (q - t) % (36 - t)));
+                q = (q - t) / (36 - t);
+                k += 36;
+            }
+            out.push(digit(q));
+            let mut d = if done == basic { delta / 700 } else { delta / 2 };
+            d += d / (done + 1);
+            let mut k = 0;
+            while d > 455 {
+                d /= 35;
+                k += 36;
+            }
+            bias = k + 36 * d / (d + 38);
+            delta = 0;
+            done += 1;
+        }
+        delta = delta.saturating_add(1);
+        n += 1;
+    }
+    out
+}
+
+/// The domain as it would be sent: non-ASCII labels in their `xn--` form.
+fn ascii_form(domain: &str) -> String {
+    let label = |l: &str| if l.is_ascii() { l.to_string() } else { format!("xn--{}", punycode(l)) };
+    domain.split('.').map(label).collect::<Vec<_>>().join(".")
+}
+
 fn letterlike(c: char) -> bool {
     use G::*;
     matches!(
@@ -79,7 +138,8 @@ fn py_space(c: char) -> bool {
 fn pretty(value: &str) -> &str {
     let t = value.trim_matches(py_space);
     let Some(inner) = t.strip_suffix('>') else { return value };
-    let word = |c: char| c.is_alphanumeric() || c == '.' || c == '_' || ATEXT.contains(c);
+    // Python's `\w` is letters and numbers: no combining marks, which Rust's `is_alphanumeric` partly includes
+    let word = |c: char| (c.is_alphanumeric() && letterlike(c) && !mark(c)) || c == '.' || c == '_' || ATEXT.contains(c);
     let quoted = |name: &str| name.len() > 2 && name.starts_with('"') && name.ends_with('"');
     let words = |name: &str| name.chars().all(|c| word(c) || py_space(c));
     let opens: Vec<usize> = inner.match_indices('<').map(|(i, _)| i).collect();
@@ -196,14 +256,19 @@ fn local_part(local: &str, quoted: bool) -> Refusal<()> {
     refuse("An email address cannot have two periods in a row.")
 }
 
-/// The normalized domain (NFKC and lower case), checked label by label.
-fn domain_name(domain: &str) -> Refusal<String> {
+/// The normalized domain (NFKC and lower case) and its ASCII form, checked label by label.
+fn domain_name(original: &str) -> Refusal<(String, String)> {
+    let domain = original;
     let hostname = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '.' || !c.is_ascii();
     let invalid = |bad: String| format!("The part after the @-sign contains invalid characters: {bad}.");
     if let Some(bad) = listed(domain.chars().filter(|&c| !hostname(c))) {
         return Err(invalid(bad));
     }
     unsafe_chars(domain, false)?;
+    // a character that only turns into a period when normalized (U+2024) is refused; the full-width one is allowed
+    if let Some(bad) = listed(domain.chars().filter(|&c| !c.is_ascii() && c != '\u{ff0e}' && std::iter::once(c).nfkd().any(|d| d == '.'))) {
+        return Err(invalid(bad));
+    }
     let domain: String = domain.nfkc().collect::<String>().to_lowercase().replace('\u{3002}', ".");
     if let Some(bad) = listed(domain.chars().filter(|&c| !hostname(c))) {
         return refuse(format!("The part after the @-sign contains invalid characters after Unicode normalization: {bad}."));
@@ -230,22 +295,32 @@ fn domain_name(domain: &str) -> Refusal<String> {
     if let Some(bad) = listed(domain.chars().filter(|&c| !c.is_ascii() && !letterlike(c))) {
         return Err(invalid(bad));
     }
-    if domain.len() > 253 {
-        return refuse(format!("The email address is too long after the @-sign {}.", too_many(domain.len() - 253)));
+    // a non-ASCII label that is too long once encoded is refused while encoding, with the encoder's words
+    if domain.split('.').any(|l| !l.is_ascii() && punycode(l).len() + 4 > 63) {
+        return refuse("The part after the @-sign is invalid (Label too long).");
     }
-    if let Some(label) = domain.split('.').find(|l| l.len() > 63) {
+    let ascii = ascii_form(&domain);
+    if ascii.len() > 253 {
+        let diff = ascii.len() - 253;
+        return refuse(if ascii == original {
+            format!("The email address is too long after the @-sign {}.", too_many(diff))
+        } else {
+            format!("The email address is too long after the @-sign ({diff} byte{} too many after IDNA encoding).", if diff == 1 { "" } else { "s" })
+        });
+    }
+    if let Some(label) = ascii.split('.').find(|l| l.len() > 63) {
         return refuse(format!("After the @-sign, periods cannot be separated by so many characters {}.", too_many(label.len() - 63)));
     }
     if !domain.contains('.') {
         return refuse("The part after the @-sign is not valid. It should have a period.");
     }
-    if domain.ends_with(|c: char| c.is_ascii() && !c.is_ascii_alphabetic()) {
+    if !ascii.ends_with(|c: char| c.is_ascii_alphabetic()) {
         return refuse("The part after the @-sign is not valid. It is not within a valid top-level domain.");
     }
     if SPECIAL_USE.iter().any(|d| domain.rsplit('.').next() == Some(*d)) {
         return refuse("The part after the @-sign is a special-use or reserved name that cannot be used with email.");
     }
-    Ok(domain)
+    Ok((domain, ascii))
 }
 
 fn total_length(address: &str, after: Option<&str>) -> Refusal<()> {
@@ -298,6 +373,11 @@ pub fn check(text: &str) -> Result<String, String> {
     let domain = domain.strip_prefix('@').unwrap_or(domain);
     let (local, quoted) = unquote(local)?;
     local_part(&local, quoted)?;
+    // the library hands back the NFC form, and checks that form too
+    let composed: String = local.nfc().collect();
+    if composed != local {
+        local_part(&composed, quoted).map_err(|why| format!("After Unicode normalization: {why}"))?;
+    }
     if quoted {
         return refuse("Quoting the part before the @-sign is not allowed here.");
     }
@@ -307,10 +387,11 @@ pub fn check(text: &str) -> Result<String, String> {
     if domain.starts_with('[') && domain.ends_with(']') {
         return refuse("A bracketed IP address after the @-sign is not allowed here.");
     }
-    let normalized_domain = domain_name(domain)?;
-    let normalized = format!("{local}@{normalized_domain}");
+    let (normalized_domain, ascii_domain) = domain_name(domain)?;
+    let normalized = format!("{composed}@{normalized_domain}");
     total_length(&format!("{local}@{domain}"), None)?;
     total_length(&normalized, Some("after normalization"))?;
+    total_length(&format!("{composed}@{ascii_domain}"), Some("when the part after the @-sign is converted to IDNA ASCII"))?;
     if display_name {
         return refuse("A display name and angle brackets around the email address are not permitted here.");
     }

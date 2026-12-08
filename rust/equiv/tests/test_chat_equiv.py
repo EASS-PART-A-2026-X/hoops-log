@@ -82,7 +82,7 @@ def stats(draw):
     return draw(maybe_drop(s, ["attempts", "made", "three_attempts", "three_made", "nba_fg", "nba_three"]))
 
 
-GOOD_STATS = st.fixed_dictionaries({"attempts": st.just(10), "made": st.integers(0, 10), "three_attempts": st.integers(0, 10), "three_made": st.integers(0, 3), "nba_fg": st.just(46.5), "nba_three": st.just(36)})
+GOOD_STATS = st.fixed_dictionaries({"attempts": st.just(10), "made": st.integers(0, 10), "three_attempts": st.integers(0, 12), "three_made": st.integers(0, 3), "nba_fg": st.just(46.5), "nba_three": st.just(36)})
 
 
 @st.composite

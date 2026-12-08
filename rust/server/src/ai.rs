@@ -70,7 +70,8 @@ fn never_connected(io: &std::io::Error) -> bool {
         || io.to_string().starts_with("failed to lookup address")
 }
 
-fn classify(e: &ureq::Error) -> CallError {
+/// `https` says the address was one: a TLS handshake that fails arrives as an I/O error with invalid data.
+fn classify(e: &ureq::Error, https: bool) -> CallError {
     use ureq::Error::*;
     let why = e.to_string();
     match e {
@@ -79,6 +80,7 @@ fn classify(e: &ureq::Error) -> CallError {
         Timeout(_) => CallError::TimedOut(why),
         Io(io) if io.kind() == std::io::ErrorKind::TimedOut => CallError::TimedOut(why),
         Io(io) if never_connected(io) => CallError::Unreachable(why),
+        Io(io) if https && io.kind() == std::io::ErrorKind::InvalidData => CallError::Unreachable(why),
         _ => CallError::Failed(why),
     }
 }
@@ -92,7 +94,7 @@ pub fn post_chat(base: &str, body: &str) -> Result<(u16, Vec<u8>), CallError> {
     if let Some(token) = ai_token() {
         request = request.header("X-Service-Token", token);
     }
-    let mut response = request.send(body).map_err(|e| classify(&e))?;
+    let mut response = request.send(body).map_err(|e| classify(&e, base.starts_with("https:")))?;
     let status = response.status().as_u16();
     let mut bytes = Vec::new();
     let mut reader = response.body_mut().as_reader();
@@ -196,9 +198,9 @@ mod tests {
             assert!(matches!(got, Err(CallError::Unreachable(_))), "{base}: {got:?}");
         }
         for kind in [std::io::ErrorKind::HostUnreachable, std::io::ErrorKind::NetworkUnreachable] {
-            assert!(matches!(classify(&ureq::Error::Io(kind.into())), CallError::Unreachable(_)), "{kind:?}");
+            assert!(matches!(classify(&ureq::Error::Io(kind.into()), false), CallError::Unreachable(_)), "{kind:?}");
         }
-        assert!(matches!(classify(&ureq::Error::Io(std::io::ErrorKind::ConnectionReset.into())), CallError::Failed(_)));
+        assert!(matches!(classify(&ureq::Error::Io(std::io::ErrorKind::ConnectionReset.into()), false), CallError::Failed(_)));
     }
 
     /// Answers one request with `answer`; the request's head comes back on the channel.
@@ -217,6 +219,14 @@ mod tests {
             }
         });
         (base, head)
+    }
+
+    #[test]
+    fn a_failed_tls_handshake_is_unreachable() {
+        // https:// in front of a server that speaks plain HTTP
+        let (base, _seen) = one_answer("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".into());
+        let got = post_chat(&base.replace("http:", "https:"), "{}");
+        assert!(matches!(got, Err(CallError::Unreachable(_))), "{got:?}");
     }
 
     #[test]
