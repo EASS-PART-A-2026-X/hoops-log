@@ -1,5 +1,5 @@
 //! The database: SQLite through rusqlite, the same tables as the Python backend
-//! (`account`, `auth_token`, `shot`), so the two servers could share a file format.
+//! (`account`, `auth_token`, `shot`, `chatline`), so the two servers could share a file format.
 
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -46,7 +46,11 @@ pub fn open(path: &str) -> rusqlite::Result<Connection> {
             x REAL NOT NULL, y REAL NOT NULL, made INTEGER NOT NULL,
             game_date TEXT NOT NULL, note TEXT NOT NULL, player TEXT NOT NULL,
             owner_id INTEGER REFERENCES account(id));
-         CREATE INDEX IF NOT EXISTS ix_shot_owner_id ON shot (owner_id);",
+         CREATE INDEX IF NOT EXISTS ix_shot_owner_id ON shot (owner_id);
+         CREATE TABLE IF NOT EXISTS chatline (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            player_key TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL, created_at TEXT NOT NULL);
+         CREATE INDEX IF NOT EXISTS ix_chatline_player_key ON chatline (player_key);",
     )?;
     Ok(conn)
 }
@@ -142,4 +146,48 @@ pub fn update_shot(c: &Connection, s: &ShotRow) -> rusqlite::Result<()> {
 pub fn delete_shot(c: &Connection, id: i64) -> rusqlite::Result<()> {
     c.execute("DELETE FROM shot WHERE id = ?1", [id])?;
     Ok(())
+}
+
+// --- the saved conversation with Deni (one per account, text only) -------------------------------------------
+
+/// The newest lines kept for one account; older ones go when new ones come in.
+pub const KEEP_LINES: i64 = 100;
+
+/// The saved lines of an account, oldest first (at most the newest `KEEP_LINES`).
+pub fn history(c: &Connection, key: &str) -> rusqlite::Result<Vec<(String, String)>> {
+    let mut q = c.prepare("SELECT role, text FROM chatline WHERE player_key = ?1 ORDER BY id DESC LIMIT ?2")?;
+    let mut rows: Vec<(String, String)> = q.query_map(params![key, KEEP_LINES], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
+    rows.reverse();
+    Ok(rows)
+}
+
+pub fn forget(c: &Connection, key: &str) -> rusqlite::Result<()> {
+    c.execute("DELETE FROM chatline WHERE player_key = ?1", [key])?;
+    Ok(())
+}
+
+/// Save new lines for an account and keep only the newest `KEEP_LINES`: all of it, or none.
+pub fn remember(c: &Connection, key: &str, lines: &[(&str, &str)], now: &str) -> rusqlite::Result<()> {
+    let c = c.unchecked_transaction()?;
+    for (role, text) in lines {
+        c.execute("INSERT INTO chatline (player_key, role, text, created_at) VALUES (?1, ?2, ?3, ?4)", params![key, role, text, now])?;
+    }
+    c.execute(
+        "DELETE FROM chatline WHERE player_key = ?1 AND id < (SELECT MIN(id) FROM (SELECT id FROM chatline WHERE player_key = ?1 ORDER BY id DESC LIMIT ?2))",
+        params![key, KEEP_LINES],
+    )?;
+    c.commit()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_lines_of_a_chat_are_saved_or_neither() {
+        let c = open(":memory:").unwrap();
+        c.execute_batch("CREATE TRIGGER no_deni BEFORE INSERT ON chatline WHEN NEW.role = 'deni' BEGIN SELECT RAISE(ABORT, 'full'); END").unwrap();
+        assert!(remember(&c, "ana", &[("user", "hi"), ("deni", "hello")], "2026-12-08T00:00:00Z").is_err());
+        assert!(history(&c, "ana").unwrap().is_empty());
+    }
 }

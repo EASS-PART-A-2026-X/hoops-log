@@ -2,6 +2,7 @@
 //! (`json.dumps(..., ensure_ascii=False, separators=(",", ":"))`: only quotes, backslashes and control
 //! characters are escaped; floats are written like Python's `repr`).
 
+use hoops_core::chat::json_str;
 use hoops_core::pyfloat;
 
 #[derive(Debug, Clone)]
@@ -23,24 +24,6 @@ pub fn s(text: impl Into<String>) -> J {
     J::Str(text.into())
 }
 
-fn write_str(out: &mut String, text: &str) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
 impl J {
     pub fn write(&self, out: &mut String) {
         match self {
@@ -51,7 +34,7 @@ impl J {
             // range-checked fields, but a damaged stored value must not break an answer, so it reads null
             J::Float(f) if !f.is_finite() => out.push_str("null"),
             J::Float(f) => out.push_str(&pyfloat::repr(*f)),
-            J::Str(t) => write_str(out, t),
+            J::Str(t) => json_str(out, t),
             J::Arr(items) => {
                 out.push('[');
                 for (i, item) in items.iter().enumerate() {
@@ -68,7 +51,7 @@ impl J {
                     if i > 0 {
                         out.push(',');
                     }
-                    write_str(out, k);
+                    json_str(out, k);
                     out.push(':');
                     v.write(out);
                 }

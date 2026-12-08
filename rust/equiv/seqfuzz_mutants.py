@@ -2,6 +2,7 @@
 
 SEQFUZZ_MUTANT=zone   shots in the left wing are reported as the right wing
 SEQFUZZ_MUTANT=login  login accepts any password
+SEQFUZZ_MUTANT=history  a chat answer is never saved to the history
 """
 
 import os
@@ -22,3 +23,7 @@ elif mutant == "login":
     from app.routers import auth
 
     auth.verify_password = lambda *args, **kwargs: True  # any password logs in
+elif mutant == "history":
+    from app.routers import chat
+
+    chat.remember = lambda *args, **kwargs: None  # the chat is never saved to the history

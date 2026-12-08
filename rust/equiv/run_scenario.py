@@ -35,6 +35,7 @@ def build_request(step: dict, tokens: dict[str, str], placeholders=(), strict: b
             headers["Authorization"] = "Bearer no-such-login"
     if "auth_raw" in step:
         headers["Authorization"] = f"Bearer {step['auth_raw']}"
+    headers.update(step.get("headers", {}))  # extra request headers, e.g. Origin for a CORS preflight
     path = step["path"] + "a" * step.get("query_pad", 0)
     for var, value in tokens.items():  # `{shot}` etc.: a value saved by an earlier step
         path = path.replace("{" + var + "}", str(value))
@@ -61,12 +62,13 @@ def mask(value, fields):
     return value
 
 
-def loosen_422(result: dict) -> dict:
-    """For a 422, keep only each error's type and location: the wording of the message (and the echo of
-    the input) is allowed to differ between implementations, the kind of error and where it is are not."""
+def loosen_422(result: dict, keep_msg: bool = True) -> dict:
+    """For a 422, keep each error's type, location and message text (the browser shows the message to the
+    player); the echo of the input and the `ctx` details are allowed to differ between implementations."""
     body = result.get("body")
     if result.get("status") == 422 and isinstance(body, dict) and isinstance(body.get("detail"), list):
-        detail = [{"type": e.get("type"), "loc": e.get("loc")} for e in body["detail"] if isinstance(e, dict)]
+        fields = ("type", "loc", "msg") if keep_msg else ("type", "loc")
+        detail = [{k: e.get(k) for k in fields} for e in body["detail"] if isinstance(e, dict)]
         return {**result, "body": {"detail": detail}}
     return result
 
@@ -89,15 +91,17 @@ def run(send, scenario: dict, strict: bool = True) -> list[dict]:
             body = mask(body, fields | set(step.get("mask", [])))
         else:
             body = resp.text
-        results.append(
-            {
-                "name": step["name"],
-                "status": resp.status_code,
-                "content_type": ctype,
-                "retry_after": resp.headers.get("retry-after"),
-                "body": body,
-            }
-        )
+        result = {
+            "name": step["name"],
+            "status": resp.status_code,
+            "content_type": ctype,
+            "retry_after": resp.headers.get("retry-after"),
+            "body": body,
+        }
+        # which origin the server allowed (only when one was sent and allowed: the older golden files have no such key)
+        if resp.headers.get("access-control-allow-origin") is not None:
+            result["cors_origin"] = resp.headers["access-control-allow-origin"]
+        results.append(result)
     return results
 
 

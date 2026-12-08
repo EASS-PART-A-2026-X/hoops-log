@@ -3,6 +3,7 @@
 //! It never touches the real app: it refuses port 8000 and the Python backend's database
 //! (`.../data/app.db`), and keeps its own data in `./data/rust-app.db` unless told otherwise.
 
+mod ai;
 mod app;
 mod chart;
 mod db;

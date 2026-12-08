@@ -3,7 +3,11 @@ hypothesis>=6.120
 pytest>=8
 maturin>=1.7,<2
 # what the backend modules import, so `app.court`, `app.models`, `app.users` load
-sqlmodel>=0.0.48
-pydantic[email]>=2
+# the versions of backend/uv.lock: the backend is the reference, another version words errors differently
+sqlmodel==0.0.48
+email-validator==2.3.0
+idna==3.20
+pydantic[email]==2.14.1
 crossfuzz==0.0.3
-httpx>=0.28,<1
+httpx==0.28.1
+fastapi==0.148.0

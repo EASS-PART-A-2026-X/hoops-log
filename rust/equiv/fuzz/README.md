@@ -29,6 +29,7 @@ crossfuzz run court.toml --build --stop-after 5m      # one campaign; exit code 
 ./run_real.sh 5m                                      # all three in parallel
 cd .. && .venv/bin/python seqfuzz.py --spawn-python-pair --sequences 100 --seed 1
 cd .. && .venv/bin/python seqfuzz.py --spawn-python-pair --mutant zone --sequences 20   # must find a difference
+cd .. && .venv/bin/python seqfuzz.py --spawn-python-pair --with-chat --mutant history --sequences 30 --seed 5   # chat needs --with-chat
 ```
 
 `crossfuzz` is the prebuilt release binary (checksum checked) in `~/.local/bin`. Findings and corpora go to

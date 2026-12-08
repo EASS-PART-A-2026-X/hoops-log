@@ -1,6 +1,6 @@
 # Rust port with cross-language equivalence checks: plan
 
-Status: phases 0, 1 and 2 done, phase 3 first slice done (server for health, accounts, shots, chart, demo; chat and PostgreSQL not yet), (results at the end of this file and in VERIFICATION.md); phases 4-8 not started. Nothing outside `rust/` changes. The Python backend, AI service and
+Status: phases 0, 1 and 2 done, phase 3 done except PostgreSQL (server for health, accounts, shots, chart, demo, then chat and its history), (results at the end of this file and in VERIFICATION.md); phases 4-8 not started. Nothing outside `rust/` changes. The Python backend, AI service and
 TypeScript frontend stay as they are and stay the **reference**.
 
 ## Question
@@ -176,3 +176,9 @@ Results: golden scenario 49/49, 400 random conversations (16,400 steps) with 0 d
 Not in this slice: the chat/AI endpoints, PostgreSQL, the API docs pages. The linker setup now also compiles C
 (SQLite) through Zig: the `zigcc` wrapper translates Rust's target name. See `rust/server/README.md` for every
 known difference.
+
+## Phase 3 result, chat slice (2026-12-08)
+
+`/chat`, `/chat/status` and `/chat/history` in `rust/server`, calling the same AI service as the Python backend;
+`hoops_core::chat` and `messages` for the checks and the error texts. The gate now sends chat traffic too. Results
+and what the work found: `VERIFICATION.md`. Not yet: PostgreSQL, the API docs pages, a run against a real model.

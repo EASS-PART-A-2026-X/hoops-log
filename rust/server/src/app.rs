@@ -7,7 +7,7 @@ use std::sync::{Mutex, MutexGuard};
 use chrono::{Duration, SecondsFormat, Utc};
 use hoops_core::pyjson::{self, Value};
 use hoops_core::validate;
-use hoops_core::{court, names, text as coretext};
+use hoops_core::{chat, court, names, text as coretext};
 use rusqlite::Connection;
 
 use crate::db::{self, ShotRow, User};
@@ -15,7 +15,7 @@ use crate::errors::*;
 use crate::models::{self, Obj};
 use crate::out::{J, echo, obj, s};
 use crate::security::{self, RateLimiter};
-use crate::{chart, demo};
+use crate::{ai, chart, demo};
 
 pub struct Config {
     pub origins: Vec<String>,
@@ -30,6 +30,12 @@ pub struct Limiters {
 
 pub struct App {
     pub conn: Mutex<Connection>,
+    pub ai_limiter: Mutex<ai::ChatLimiter>,
+    pub ai_status: Mutex<ai::TimedValue>,
+    /// Each "Start over" leaves a new number for the account; a chat saves only if the number is still the one
+    /// it saw when it began (in memory: right for one server process).
+    pub started_over: Mutex<HashMap<String, u64>>,
+    pub generation: std::sync::atomic::AtomicU64,
     pub limits: Mutex<Limiters>,
     pub config: Config,
     pub dummy_hash: String,
@@ -42,7 +48,16 @@ impl App {
             login_failures: RateLimiter::new(security::env_int("LOGIN_FAILURES", 8), 300.0),
             register_attempts: RateLimiter::new(security::env_int("REGISTER_ATTEMPTS", 10), 3600.0),
         };
-        App { conn: Mutex::new(conn), limits: Mutex::new(limits), config, dummy_hash: security::hash_password(&security::new_token()) }
+        App {
+            conn: Mutex::new(conn),
+            ai_limiter: Mutex::new(ai::ChatLimiter::new()),
+            ai_status: Mutex::new(ai::TimedValue::new(ai::STATUS_TTL)),
+            started_over: Mutex::new(HashMap::new()),
+            generation: std::sync::atomic::AtomicU64::new(1),
+            limits: Mutex::new(limits),
+            config,
+            dummy_hash: security::hash_password(&security::new_token()),
+        }
     }
 }
 
@@ -130,12 +145,50 @@ fn find(path: &str) -> Option<(Route, &'static [&'static str], Option<String>)> 
     None
 }
 
+/// The answer to a CORS preflight (an OPTIONS request that names the method it is about): the same rules as
+/// Starlette's `CORSMiddleware` with this API's settings. A request for an origin, method or header outside the
+/// allow-lists is a 400 saying which ("Disallowed CORS origin, method"), and only an allowed origin is echoed back.
+fn preflight(app: &App, req: &Req) -> Resp {
+    const METHODS: [&str; 4] = ["DELETE", "GET", "PATCH", "POST"];
+    // what a browser may always send, plus what this API allows (Content-Type, Authorization), lower case
+    const HEADERS: [&str; 5] = ["accept", "accept-language", "authorization", "content-language", "content-type"];
+    let origin = req.header("origin").unwrap_or("");
+    let method = req.header("access-control-request-method").unwrap_or("");
+    let mut failures: Vec<&str> = Vec::new();
+    let mut headers = vec![
+        ("Access-Control-Allow-Methods".to_string(), "DELETE, GET, PATCH, POST".to_string()),
+        ("Access-Control-Max-Age".to_string(), "600".to_string()),
+        ("Access-Control-Allow-Headers".to_string(), "Accept, Accept-Language, Authorization, Content-Language, Content-Type".to_string()),
+    ];
+    if app.config.origins.iter().any(|o| o == origin) {
+        headers.push(("Access-Control-Allow-Origin".to_string(), origin.to_string()));
+        headers.push(("Vary".to_string(), "Origin".to_string()));
+    } else {
+        failures.push("origin");
+    }
+    if !METHODS.contains(&method) {
+        failures.push("method");
+    }
+    if let Some(asked) = req.header("access-control-request-headers") {
+        for h in asked.split(',') {
+            if !HEADERS.contains(&h.trim().to_lowercase().as_str()) {
+                failures.push("headers");
+                break;
+            }
+        }
+    }
+    let (status, body) = if failures.is_empty() { (200, "OK".to_string()) } else { (400, format!("Disallowed CORS {}", failures.join(", "))) };
+    Resp { status, headers, content_type: Some("text/plain; charset=utf-8"), body: body.into_bytes() }
+}
+
 fn finish(mut r: Resp, req: &Req, app: &App) -> Resp {
     r.headers.push(("X-Content-Type-Options".into(), "nosniff".into()));
     if req.path.starts_with("/auth") {
         r.headers.push(("Cache-Control".into(), "no-store".into()));
     }
-    if let Some(origin) = req.header("origin") {
+    // a preflight answer already carries its own CORS headers: never add them twice
+    let has_cors = r.headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("Access-Control-Allow-Origin"));
+    if let Some(origin) = req.header("origin").filter(|_| !has_cors) {
         if app.config.origins.iter().any(|o| o == origin) {
             r.headers.push(("Access-Control-Allow-Origin".into(), origin.to_string()));
             r.headers.push(("Access-Control-Expose-Headers".into(), "Retry-After".into()));
@@ -151,18 +204,9 @@ pub fn handle(app: &App, req: &Req) -> Resp {
 }
 
 fn route(app: &App, req: &Req) -> R<Resp> {
-    // a CORS preflight is answered before any routing
-    if req.method == "OPTIONS" {
-        if let (Some(origin), Some(_)) = (req.header("origin"), req.header("access-control-request-method")) {
-            if app.config.origins.iter().any(|o| o == origin) {
-                let mut r = Resp { status: 200, headers: vec![], content_type: Some("text/plain; charset=utf-8"), body: b"OK".to_vec() };
-                r.headers.push(("Access-Control-Allow-Methods".into(), "GET, POST, PATCH, DELETE".into()));
-                r.headers.push(("Access-Control-Allow-Headers".into(), "Content-Type, Authorization".into()));
-                r.headers.push(("Access-Control-Max-Age".into(), "600".into()));
-                return Ok(r);
-            }
-            return Ok(Resp { status: 400, headers: vec![], content_type: Some("text/plain; charset=utf-8"), body: b"Disallowed CORS origin".to_vec() });
-        }
+    // a CORS preflight is answered before any routing, by Starlette's CORSMiddleware rules
+    if req.method == "OPTIONS" && req.header("origin").is_some() && req.header("access-control-request-method").is_some() {
+        return Ok(preflight(app, req));
     }
     let Some((which, methods, id)) = find(&req.path) else {
         // Starlette's redirect_slashes: the same path with the slash added or removed, if that is a route
@@ -195,10 +239,10 @@ fn route(app: &App, req: &Req) -> R<Resp> {
         (Route::Shot, _) => delete_shot(app, req, id.as_deref().unwrap_or("")),
         (Route::Demo, _) => demo_shots(app, req),
         (Route::Chart, _) => chart_svg(app, req),
-        (Route::Chat | Route::ChatStatus | Route::ChatHistory, _) => {
-            authenticate(app, req)?;
-            Err(detail(503, "The AI helper is not part of the Rust port yet"))
-        }
+        (Route::Chat, _) => chat_post(app, req),
+        (Route::ChatStatus, _) => chat_status(app, req),
+        (Route::ChatHistory, "GET") => chat_history(app, req),
+        (Route::ChatHistory, _) => chat_start_over(app, req),
     }
 }
 
@@ -407,7 +451,7 @@ fn int_param(place: &str, name: &str, text: &str, lo: i128, hi: i128) -> Result<
     validate::int_from_str(text)
         .and_then(|n| validate::int_bounded(n, lo, hi))
         .map(|n| n as i64)
-        .map_err(|t| VErr::new(t, loc(&[place, name]), s(text)))
+        .map_err(|t| VErr::new(t, loc(&[place, name]), s(text)).with_msg(hoops_core::messages::message(t, &hoops_core::messages::bounds(&lo.to_string(), &hi.to_string()))))
 }
 
 fn owned_shot(app: &App, user: &User, id: i64) -> R<ShotRow> {
@@ -517,6 +561,130 @@ fn delete_shot(app: &App, req: &Req, id_text: &str) -> R<Resp> {
     Ok(Resp::no_content())
 }
 
+// --- chat -------------------------------------------------------------------------------------------------
+
+const UNAVAILABLE: &str = "Deni's AI helper is not available right now. You can still add shots by hand.";
+const TIMED_OUT: &str = "Deni's AI helper took too long to answer. Try again.";
+const BUSY: &str = "Deni's AI helper is busy: the free AI model has a usage limit and it is used up for now. Try again in a minute.";
+const UNUSABLE: &str = "Deni's AI helper could not give a usable answer. Try again, or add the shots by hand.";
+
+fn user_key(user: &User) -> String {
+    models::text(&names::username_key(&units(&user.username)))
+}
+
+fn issues_to_verrs(issues: &[chat::Issue]) -> Vec<VErr> {
+    issues
+        .iter()
+        .map(|i| {
+            let mut path = vec![s("body")];
+            path.extend(i.loc.iter().map(|l| match l {
+                chat::Loc::Key(k) => s(k),
+                chat::Loc::Idx(n) => J::Int(*n as i64),
+            }));
+            VErr::new(i.typ, path, echo(&i.input)).with_msg(i.message())
+        })
+        .collect()
+}
+
+fn chat_status(app: &App, req: &Req) -> R<Resp> {
+    authenticate(app, req)?;
+    let cached = locked(&app.ai_status).get();
+    let available = match cached {
+        Some(v) => v,
+        None => {
+            // asked without holding any lock: the AI service may take its three seconds
+            let v = ai::has_a_model(&ai::ai_url());
+            locked(&app.ai_status).set(v);
+            v
+        }
+    };
+    Ok(Resp::json(200, &obj([("available", J::Bool(available))])))
+}
+
+fn chat_history(app: &App, req: &Req) -> R<Resp> {
+    let (user, _) = authenticate(app, req)?;
+    let lines = db::history(&locked(&app.conn), &user_key(&user)).map_err(internal)?;
+    let list = lines.iter().map(|(role, text)| obj([("role", s(role)), ("text", s(text))])).collect();
+    Ok(Resp::json(200, &obj([("lines", J::Arr(list))])))
+}
+
+fn chat_start_over(app: &App, req: &Req) -> R<Resp> {
+    let (user, _) = authenticate(app, req)?;
+    let key = user_key(&user);
+    let marker = app.generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    locked(&app.started_over).insert(key.clone(), marker);
+    db::forget(&locked(&app.conn), &key).map_err(internal)?;
+    Ok(Resp::no_content())
+}
+
+fn chat_post(app: &App, req: &Req) -> R<Resp> {
+    let body = read_body(req)?;
+    let (user, _) = authenticate(app, req)?;
+    let (o, whole) = object_of(&body).map_err(|e| unprocessable(&e))?;
+    let request = chat::request(o, &whole).map_err(|issues| unprocessable(&issues_to_verrs(&issues)))?;
+    // here, after the body was checked, so a request that ends in a 422 is not counted
+    if !locked(&app.ai_limiter).allow() {
+        return Err(detail(429, "Too many requests to the AI helper. Wait a minute and try again."));
+    }
+    let key = user_key(&user);
+    let generation = locked(&app.started_over).get(&key).copied();
+    // every failure is logged with its reason: the player only sees a general sentence
+    let unusable = |why: String| {
+        eprintln!("{why}");
+        detail(502, UNUSABLE)
+    };
+    let (status, bytes) = ai::post_chat(&ai::ai_url(), &request.to_json()).map_err(|e| match e {
+        ai::CallError::Unreachable(why) => {
+            eprintln!("AI service unreachable: {why}");
+            detail(503, UNAVAILABLE)
+        }
+        ai::CallError::TimedOut(why) => {
+            eprintln!("AI service timed out: {why}");
+            detail(504, TIMED_OUT)
+        }
+        ai::CallError::Failed(why) => unusable(format!("AI service call failed: {why}")),
+    })?;
+    match status {
+        429 => return Err(detail(429, BUSY)),
+        503 => return Err(detail(503, UNAVAILABLE)),
+        504 => return Err(detail(504, TIMED_OUT)),
+        200 => {}
+        other => {
+            let start: String = String::from_utf8_lossy(&bytes).chars().take(200).collect();
+            return Err(unusable(format!("AI service answered {other}: {start:?}")));
+        }
+    }
+    if bytes.len() > ai::MAX_REPLY_BYTES {
+        return Err(unusable(format!("AI service sent more than {} bytes", ai::MAX_REPLY_BYTES)));
+    }
+    // never trust another program's answer: it must obey this server's own rules
+    let value = pyjson::decode_utf8(&bytes)
+        .ok()
+        .and_then(|cps| pyjson::parse(&cps).ok())
+        .ok_or_else(|| unusable("AI service sent an answer that is not JSON".into()))?;
+    let answer = chat::reply(&value, models::today()).map_err(|issues| {
+        // the kind and place of each problem, not the player's words
+        let found: Vec<String> = issues.iter().map(|i| format!("{} at {:?}", i.typ, i.loc)).collect();
+        unusable(format!("AI service sent an answer that breaks the rules: {}", found.join("; ")))
+    })?;
+    // The connection is taken BEFORE the marker is compared: a Start over marks first and deletes second, so it
+    // either shows here (nothing is saved) or deletes after these lines are in.
+    let conn = locked(&app.conn);
+    // a Start over pressed while this was being answered: this chat is not saved
+    if locked(&app.started_over).get(&key).copied() == generation {
+        #[cfg(test)]
+        if tests::SLOW_SAVE.load(std::sync::atomic::Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+        }
+        // only a conversation that worked is kept; keeping it is a bonus (a failure here still returns the reply)
+        let lines = [("user", request.messages.last().map(|m| m.text.as_str()).unwrap_or("")), ("deni", answer.reply.as_str())];
+        if let Err(e) = db::remember(&conn, &key, &lines, &now_iso()) {
+            eprintln!("could not save the conversation: {e}");
+        }
+    }
+    Ok(Resp::raw_json(200, answer.to_json()))
+}
+
 // --- demo and chart ---------------------------------------------------------------------------------
 
 fn demo_shots(app: &App, req: &Req) -> R<Resp> {
@@ -533,7 +701,7 @@ fn chart_svg(app: &App, req: &Req) -> R<Resp> {
         let n = p.chars().count();
         if n < 1 || n > 50 {
             let t = if n < 1 { "string_too_short" } else { "string_too_long" };
-            return Err(unprocessable(&[VErr::new(t, loc(&["query", "player"]), s(p))]));
+            return Err(unprocessable(&[VErr::new(t, loc(&["query", "player"]), s(p)).with_msg(hoops_core::messages::message(t, &hoops_core::messages::length(1, 50)))]));
         }
     }
     let mut shots = db::all_shots_of(&locked(&app.conn), user.id).map_err(internal)?;
@@ -598,6 +766,67 @@ mod tests {
         let r = handle(a, &req("POST", "/auth/register", None, Some(&body)));
         assert_eq!(r.status, 201, "{}", String::from_utf8_lossy(&r.body));
         text_of(field(&json(&r), "token"))
+    }
+
+    /// Set by the race test: a chat then waits between the Start over check and saving.
+    pub(super) static SLOW_SAVE: AtomicBool = AtomicBool::new(false);
+
+    /// A stand-in AI service for one chat, held back: it says when the request arrived and answers when told to.
+    fn held_ai() -> (u16, std::sync::mpsc::Receiver<()>, std::sync::mpsc::Sender<()>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (arrived, was_asked) = std::sync::mpsc::channel();
+        let (answer, may_answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 4096]).unwrap();
+            arrived.send(()).unwrap();
+            may_answer.recv().unwrap();
+            let body = r#"{"reply":"nice","proposals":[],"model":"fake"}"#;
+            let head = format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            stream.write_all(format!("{head}{body}").as_bytes()).unwrap();
+        });
+        (port, was_asked, answer)
+    }
+
+    fn history_after_a_chat_with_start_over(delay_before_start_over_ms: Option<u64>) -> String {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let (port, was_asked, answer) = held_ai();
+        point_at(port);
+        let a = app();
+        let t = register(&a, "ana");
+        std::thread::scope(|scope| {
+            let chat = scope.spawn(|| handle(&a, &req("POST", "/chat", Some(&t), Some(r#"{"messages":[{"role":"user","text":"hi"}]}"#))));
+            was_asked.recv().unwrap();
+            let start_over = || assert_eq!(handle(&a, &req("DELETE", "/chat/history", Some(&t), None)).status, 204);
+            match delay_before_start_over_ms {
+                None => {
+                    start_over();
+                    answer.send(()).unwrap();
+                }
+                Some(ms) => {
+                    answer.send(()).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(ms));
+                    start_over();
+                }
+            }
+            assert_eq!(chat.join().unwrap().status, 200);
+        });
+        String::from_utf8(handle(&a, &req("GET", "/chat/history", Some(&t), None)).body).unwrap()
+    }
+
+    #[test]
+    fn a_chat_started_over_while_in_flight_is_not_saved() {
+        assert_eq!(history_after_a_chat_with_start_over(None), r#"{"lines":[]}"#);
+    }
+
+    #[test]
+    fn a_start_over_while_a_chat_is_being_saved_still_forgets_it() {
+        SLOW_SAVE.store(true, Ordering::SeqCst);
+        let history = history_after_a_chat_with_start_over(Some(100));
+        SLOW_SAVE.store(false, Ordering::SeqCst);
+        assert_eq!(history, r#"{"lines":[]}"#);
     }
 
     #[test]
@@ -729,6 +958,38 @@ mod tests {
     }
 
     #[test]
+    fn preflights_follow_the_cors_rules() {
+        let a = app();
+        let ask = |origin: &str, method: &str, headers: Option<&str>| {
+            let mut r = req("OPTIONS", "/shots", None, None);
+            r.headers.insert("origin".into(), origin.into());
+            r.headers.insert("access-control-request-method".into(), method.into());
+            if let Some(h) = headers {
+                r.headers.insert("access-control-request-headers".into(), h.into());
+            }
+            handle(&a, &r)
+        };
+        let echoed = |r: &Resp| r.headers.iter().find(|(k, _)| k == "Access-Control-Allow-Origin").map(|(_, v)| v.clone());
+        let ok = ask("http://localhost:5173", "POST", Some("content-type, Authorization"));
+        assert_eq!((ok.status, echoed(&ok).as_deref(), ok.body.as_slice()), (200, Some("http://localhost:5173"), b"OK".as_slice()));
+        let put = ask("http://localhost:5173", "PUT", None);
+        assert_eq!((put.status, put.body.as_slice()), (400, b"Disallowed CORS method".as_slice()));
+        assert_eq!(echoed(&put).as_deref(), Some("http://localhost:5173"));
+        let odd = ask("http://localhost:5173", "GET", Some("x-custom"));
+        assert_eq!((odd.status, odd.body.as_slice()), (400, b"Disallowed CORS headers".as_slice()));
+        assert_eq!(ask("http://localhost:5173", "GET", Some("cookie")).status, 400);
+        let evil = ask("https://evil.example", "POST", None);
+        assert_eq!((evil.status, echoed(&evil), evil.body.as_slice()), (400, None, b"Disallowed CORS origin".as_slice()));
+        let both = ask("https://evil.example", "PUT", Some("x-custom"));
+        assert_eq!(both.body.as_slice(), b"Disallowed CORS origin, method, headers");
+        // an OPTIONS request that is not a preflight is just a wrong method
+        assert_eq!(handle(&a, &req("OPTIONS", "/shots", None, None)).status, 405);
+        // one Access-Control-Allow-Origin header, not two
+        let once = ask("http://localhost:5173", "POST", None);
+        assert_eq!(once.headers.iter().filter(|(k, _)| k == "Access-Control-Allow-Origin").count(), 1);
+    }
+
+    #[test]
     fn the_slash_redirect_keeps_the_query_string() {
         let a = app();
         let mut r = req("GET", "/shots/", None, None);
@@ -764,5 +1025,232 @@ mod tests {
             Value::Array(l) => assert_eq!(l.len(), 150),
             _ => panic!(),
         }
+    }
+
+    // ---- chat, against a fake AI service on a loopback port ---------------------------------------------
+
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Arc;
+
+    /// The settings of the AI service are process-wide (environment variables): chat tests run one at a time.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    struct FakeAi {
+        port: u16,
+        seen: Arc<Mutex<Vec<(String, String, String)>>>, // request line, lower-cased headers, body
+    }
+
+    /// A fake AI service: `POST /chat` gets `chat` (status, body), `GET /health` gets `health`.
+    fn fake_ai(chat: (u16, &str), health: (u16, &str)) -> FakeAi {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (chat_status, chat_body) = (chat.0, chat.1.to_string());
+        let (health_status, health_body) = (health.0, health.1.to_string());
+        let log = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let (head_end, length) = loop {
+                    let n = stream.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break (buf.len(), 0);
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..i]).to_lowercase();
+                        let len = head.lines().find_map(|l| l.strip_prefix("content-length:")).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+                        break (i + 4, len);
+                    }
+                };
+                while buf.len() < head_end + length {
+                    let n = stream.read(&mut chunk).unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                let head = String::from_utf8_lossy(&buf[..head_end.saturating_sub(4).min(buf.len())]).to_string();
+                let body = String::from_utf8_lossy(&buf[head_end.min(buf.len())..]).to_string();
+                let request_line = head.lines().next().unwrap_or("").to_string();
+                log.lock().unwrap().push((request_line.clone(), head.to_lowercase(), body));
+                let (status, reply) = if request_line.starts_with("GET /health") { (health_status, health_body.clone()) } else { (chat_status, chat_body.clone()) };
+                let text = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+                let _ = stream.write_all(text.as_bytes());
+            }
+        });
+        FakeAi { port, seen }
+    }
+
+    fn point_at(port: u16) {
+        // SAFETY: tests that touch the environment hold ENV_LOCK, so nothing reads it at the same time
+        unsafe {
+            std::env::set_var("AI_SERVICE_URL", format!("http://127.0.0.1:{port}"));
+            std::env::remove_var("AI_SERVICE_TOKEN");
+            std::env::set_var("AI_RATE_LIMIT", "1000");
+        }
+    }
+
+    fn today_text() -> String {
+        models::today().iso()
+    }
+
+    fn good_reply() -> String {
+        format!(r#"{{"reply":"Got it: a layup.","proposals":[{{"x":25,"y":7,"made":true,"game_date":"{}","note":"layup","quote":"I hit a layup"}}],"model":"fake"}}"#, today_text())
+    }
+
+    const HI: &str = r#"{"messages":[{"role":"user","text":"I hit a layup"}]}"#;
+
+    fn json_text(r: &Resp) -> String {
+        String::from_utf8_lossy(&r.body).to_string()
+    }
+
+    #[test]
+    fn a_chat_round_trip_is_saved_and_start_over_forgets_it() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let fake = fake_ai((200, &good_reply()), (200, r#"{"status":"ok","model":"fake"}"#));
+        point_at(fake.port);
+        let a = app();
+        let t = register(&a, "ana");
+        let r = handle(&a, &req("POST", "/chat", Some(&t), Some(HI)));
+        assert_eq!(r.status, 200, "{}", json_text(&r));
+        let reply = json(&r);
+        assert_eq!(text_of(field(&reply, "model")), "fake");
+        match field(&reply, "proposals") {
+            Value::Array(p) => assert_eq!(text_of(field(&p[0], "zone")), "restricted_area"),
+            _ => panic!(),
+        }
+        let history = json(&handle(&a, &req("GET", "/chat/history", Some(&t), None)));
+        match field(&history, "lines") {
+            Value::Array(lines) => {
+                assert_eq!(lines.len(), 2);
+                assert_eq!((text_of(field(&lines[0], "role")), text_of(field(&lines[1], "role"))), ("user".to_string(), "deni".to_string()));
+            }
+            _ => panic!(),
+        }
+        // what the AI service was sent: the checked request, compact, and no login token header unless one is set
+        let seen = fake.seen.lock().unwrap();
+        let (line, headers, body) = &seen[0];
+        assert!(line.starts_with("POST /chat"));
+        assert!(!headers.contains("x-service-token"));
+        assert_eq!(body, r#"{"messages":[{"role":"user","text":"I hit a layup"}]}"#);
+        drop(seen);
+        assert_eq!(handle(&a, &req("DELETE", "/chat/history", Some(&t), None)).status, 204);
+        let after = json(&handle(&a, &req("GET", "/chat/history", Some(&t), None)));
+        assert!(matches!(field(&after, "lines"), Value::Array(l) if l.is_empty()));
+    }
+
+    #[test]
+    fn the_service_token_is_sent_when_one_is_set() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let fake = fake_ai((200, &good_reply()), (200, "{}"));
+        point_at(fake.port);
+        unsafe { std::env::set_var("AI_SERVICE_TOKEN", "s3cret") };
+        let a = app();
+        let t = register(&a, "ana");
+        assert_eq!(handle(&a, &req("POST", "/chat", Some(&t), Some(HI))).status, 200);
+        unsafe { std::env::remove_var("AI_SERVICE_TOKEN") };
+        assert!(fake.seen.lock().unwrap()[0].1.contains("x-service-token: s3cret"));
+    }
+
+    #[test]
+    fn what_goes_wrong_with_the_ai_service_is_said_in_plain_words() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let a = app();
+        let t = register(&a, "ana");
+        // nothing listening
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        point_at(closed);
+        let r = handle(&a, &req("POST", "/chat", Some(&t), Some(HI)));
+        assert_eq!(r.status, 503);
+        assert!(json_text(&r).contains("not available right now"));
+        for (status, body, want) in [(429, "{}", 429), (503, "{}", 503), (504, "{}", 504), (500, "{}", 502), (401, "{}", 502), (200, "not json", 502), (200, r#"{"reply":"","proposals":[],"model":"m"}"#, 502)] {
+            let fake = fake_ai((status, body), (200, "{}"));
+            point_at(fake.port);
+            assert_eq!(handle(&a, &req("POST", "/chat", Some(&t), Some(HI))).status, want, "AI answered {status} {body}");
+        }
+        // an answer that breaks the backend's rules (a shot outside the court) is not passed on
+        let bad = format!(r#"{{"reply":"x","proposals":[{{"x":99,"y":3,"made":true,"game_date":"{}"}}],"model":"m"}}"#, today_text());
+        let fake = fake_ai((200, &bad), (200, "{}"));
+        point_at(fake.port);
+        assert_eq!(handle(&a, &req("POST", "/chat", Some(&t), Some(HI))).status, 502);
+        // and nothing was saved from the failures
+        let history = json(&handle(&a, &req("GET", "/chat/history", Some(&t), None)));
+        assert!(matches!(field(&history, "lines"), Value::Array(l) if l.is_empty()));
+    }
+
+    #[test]
+    fn the_request_limit_counts_only_requests_that_passed_validation() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let fake = fake_ai((200, &good_reply()), (200, "{}"));
+        point_at(fake.port);
+        unsafe { std::env::set_var("AI_RATE_LIMIT", "2") };
+        let a = app();
+        let t = register(&a, "ana");
+        for _ in 0..5 {
+            assert_eq!(handle(&a, &req("POST", "/chat", Some(&t), Some(r#"{"messages":[]}"#))).status, 422);
+        }
+        assert_eq!(handle(&a, &req("POST", "/chat", Some(&t), Some(HI))).status, 200);
+        assert_eq!(handle(&a, &req("POST", "/chat", Some(&t), Some(HI))).status, 200);
+        let r = handle(&a, &req("POST", "/chat", Some(&t), Some(HI)));
+        assert_eq!(r.status, 429);
+        assert!(json_text(&r).contains("Too many requests to the AI helper"));
+        unsafe { std::env::set_var("AI_RATE_LIMIT", "1000") };
+    }
+
+    #[test]
+    fn chat_needs_a_login_but_a_broken_body_is_reported_first() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let a = app();
+        assert_eq!(handle(&a, &req("POST", "/chat", None, Some(HI))).status, 401);
+        assert_eq!(handle(&a, &req("GET", "/chat/status", None, None)).status, 401);
+        assert_eq!(handle(&a, &req("GET", "/chat/history", None, None)).status, 401);
+        assert_eq!(handle(&a, &req("DELETE", "/chat/history", None, None)).status, 401);
+        assert_eq!(handle(&a, &req("POST", "/chat", None, Some("{oops"))).status, 422);
+        assert_eq!(handle(&a, &req("GET", "/chat", None, None)).status, 405);
+    }
+
+    #[test]
+    fn the_status_says_whether_a_model_is_set() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let a = app();
+        let t = register(&a, "ana");
+        let available = |a: &App, t: &str| matches!(field(&json(&handle(a, &req("GET", "/chat/status", Some(t), None))), "available"), Value::Bool(true));
+        let with_model = fake_ai((200, "{}"), (200, r#"{"status":"ok","model":"m"}"#));
+        point_at(with_model.port);
+        assert!(available(&a, &t));
+        for health in [r#"{"status":"ok"}"#, r#"{"model":""}"#, "[]", "not json"] {
+            let fake = fake_ai((200, "{}"), (200, health));
+            point_at(fake.port);
+            let a = app(); // a fresh server has no remembered answer
+            let t = register(&a, "bob");
+            assert!(!available(&a, &t), "health {health}");
+        }
+        point_at(TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port());
+        let a = app();
+        let t = register(&a, "cleo");
+        assert!(!available(&a, &t), "nothing listening");
+    }
+
+    #[test]
+    fn only_the_newest_hundred_lines_are_kept() {
+        let _g = ENV_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let a = app();
+        let t = register(&a, "ana");
+        let user = authenticate(&a, &req("GET", "/auth/me", Some(&t), None)).unwrap().0;
+        let key = user_key(&user);
+        for i in 0..70 {
+            let (u, d) = (format!("question {i}"), format!("answer {i}"));
+            db::remember(&locked(&a.conn), &key, &[("user", u.as_str()), ("deni", d.as_str())], "now").unwrap();
+        }
+        let lines = db::history(&locked(&a.conn), &key).unwrap();
+        assert_eq!(lines.len(), 100);
+        assert_eq!(lines.first().unwrap().1, "question 20"); // 140 lines were saved: the first 40 are gone
+        assert_eq!(lines.last().unwrap().1, "answer 69");
+        // another account's lines are separate
+        assert!(db::history(&locked(&a.conn), "someone-else").unwrap().is_empty());
     }
 }
