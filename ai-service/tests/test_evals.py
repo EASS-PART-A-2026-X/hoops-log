@@ -718,8 +718,12 @@ def test_rescoring_a_saved_run_calls_no_model_and_says_so(monkeypatch, tmp_path)
     again = json.loads(path.read_text())
     assert "no_false_saved" in again["cases"][0]["failed_checks"]
     assert again["cases"][1]["failed_checks"] == []
-    assert again["meta"]["passed_at_first_scoring"]
+    first = again["meta"]["passed_at_first_scoring"]
+    assert first == {g: v["passed"] for g, v in saved["summary"]["groups"].items()}
     assert "rescored" in path.with_suffix(".md").read_text()
+    # a second rescore must keep the counts from the first scoring, not the new ones
+    rescore.rescore(path)
+    assert json.loads(path.read_text())["meta"]["passed_at_first_scoring"] == first
 
 
 def test_rescoring_keeps_a_busy_answer_unanswered_and_refuses_changed_cases(
