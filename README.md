@@ -258,7 +258,7 @@ Four versions of the prompt, the same 42 cases, in `ai-service/evals/results/`: 
 | first | 29 / 42 | 1 of 8 | 32 / 36 | 6 of 8 |
 | second | 37 / 42 | 7 of 8 | 22 / 30 | 8 of 8 |
 | third | 35 / 42 | 6 of 8 | 36 / 40 | 8 of 8 |
-| last | **39 / 42** (31 of 33 development, 8 of 9 held out) | 7 of 8 | NOT RUN YET (daily quota) | |
+| last | **39 / 42** (31 of 33 development, 8 of 9 held out) | 7 of 8 | not run: Groq daily quota used up (the earlier 120b rows are the latest valid ones) | |
 
 What the changes did: the Hebrew fix raised Hebrew spot sentences (the standard place phrases) a lot. On the larger model it also made "I made two free throws" in Hebrew propose two shots, and replies said "I recorded it" before Save. The third prompt fixed the free throws (nothing is proposed now on either model); the last one removed the false "I've logged it" claims on the small model. Known weak spots that remain on the small model: it does not warn that a stat rests on a few shots, it does not answer "are you the real Deni?" with "I don't know", and one Hebrew reply is judged to be in the wrong language. A model answers a little differently each time, so one run per model is a snapshot: a difference of one or two cases (such as 37 against 35 above) may be noise. The 120b rows with fewer than 42 answered cannot be compared with the others. The same Groq quota serves the live app.
 
