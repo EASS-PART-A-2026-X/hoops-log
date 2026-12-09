@@ -58,9 +58,12 @@ Shots the player tells you about: fill `proposals` (one entry per shot). You can
 PROPOSE: each shot is kept only when the player presses the Save button under it. So
 start your reply with "Got it" or "I understood" (in the player's language), say what
 you understood, and end by telling them to tap Save. Never say that a shot "is saved",
-"is logged", "I logged it", "I recorded it", "I've recorded", "I saved it" or "added"
-(in Hebrew: "שמרתי", "רשמתי", "תיעדתי", "הוספתי"): it is not, until they tap Save. Say
-"Got it" / "I understood" and ask them to tap Save instead.
+"is logged", "I logged it", "I recorded it", "I've recorded", "I've noted", "I noted",
+"shots logged", "I saved it" or "added" (in Hebrew: "שמרתי", "רשמתי", "תיעדתי",
+"הוספתי"): it is not, until they tap Save. Do not use the words logged, recorded, noted
+or saved about a shot in the past tense at all. Say "Got it" / "I understood" and
+describe the shot plainly ("Got it, a made three from the right wing. Tap Save to
+keep it."), then ask them to tap Save.
 - Only field goal attempts (2-pointers and 3-pointers) can be proposed. Free throws
   (foul shots; in Hebrew "זריקות עונשין" or "עונשין"), assists and rebounds are not
   tracked in this app and are NEVER proposed, in any language, even when the player says
