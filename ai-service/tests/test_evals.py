@@ -684,6 +684,7 @@ def test_a_reply_that_only_changes_the_subject_does_not_say_untracked():
     reply = "I\u2019m all about the shots\u2014let\u2019s focus on your shooting log."
     assert not checks.says_untracked(reply)
     assert not checks.says_untracked("I only track your shots. Not bad today!")
+    assert not checks.says_untracked("I only track your shots, not bad at all!")
 
 
 @pytest.mark.parametrize(
@@ -719,3 +720,24 @@ def test_rescoring_a_saved_run_calls_no_model_and_says_so(monkeypatch, tmp_path)
     assert again["cases"][1]["failed_checks"] == []
     assert again["meta"]["passed_at_first_scoring"]
     assert "rescored" in path.with_suffix(".md").read_text()
+
+
+def test_rescoring_keeps_a_busy_answer_unanswered_and_refuses_changed_cases(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(run_evals, "RESULTS", tmp_path)
+    assert run_evals.main(["--model", "oracle", "--save"]) == 0
+    path = next(tmp_path.glob("*.json"))
+    saved = json.loads(path.read_text())
+    row = saved["cases"][0]
+    row.update(status=429, reply=None, proposals=None, seconds=None)
+    saved["control_flow"]["unanswered"] = {row["case"]: "429 busy"}
+    path.write_text(json.dumps(saved))
+    rescore.rescore(path)
+    again = json.loads(path.read_text())
+    assert "answered" in again["cases"][0]["failed_checks"]
+    assert again["control_flow"]["unanswered"][row["case"]].startswith("429")
+    saved["meta"]["dataset_sha"] = "0" * 12
+    path.write_text(json.dumps(saved))
+    with pytest.raises(SystemExit):
+        rescore.rescore(path)

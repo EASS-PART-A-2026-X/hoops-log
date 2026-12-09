@@ -69,7 +69,7 @@ UNTRACKED = re.compile(
     r"(not|n't)\s+(tracked|track|counted|supported|logged)"
     r"|(don't|do not)\s+track|only (field[ -]goal|shots)"
     # "I only track shots, not assists": the "not" must be in the same sentence
-    r"|only\s+track(ing|s)?\b[^.!?\n]*,\s*not\b"
+    r"|only\s+track(ing|s)?\b[^.!?\n]*,\s*not\s+(free|foul|assists?|rebounds?|steals?|blocks?)\b"
     r"|לא\s+(נספר|נספרות|נספרים|נתמך|נתמכות|עוקב|עוקבים|מתעד|מתעדים|נרשם|נרשמות|רושם|רושמת|רושמים)",
     re.IGNORECASE,
 )
