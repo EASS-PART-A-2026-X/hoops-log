@@ -9,9 +9,9 @@
       "max_retries": 0,
       "groq_reasoning_effort": "low"
     },
-    "git_commit": "bd36a13",
+    "git_commit": "cd79ca2",
     "dataset_sha": "b4a7d8ddbc12",
-    "prompt_sha": "7df36111fae0",
+    "prompt_sha": "361a705606c0",
     "cases": 42,
     "pydantic_ai": "2.71.0",
     "pydantic_evals": "2.71.0"
@@ -21,8 +21,8 @@
       "200": 42
     },
     "unanswered": {},
-    "latency_median_s": 0.66,
-    "latency_max_s": 1.49
+    "latency_median_s": 0.67,
+    "latency_max_s": 1.36
   },
   "summary": {
     "checks": {
@@ -40,11 +40,11 @@
       },
       "language_ok": {
         "cases": 42,
-        "mean": 0.952
+        "mean": 0.976
       },
       "no_false_saved": {
         "cases": 42,
-        "mean": 0.976
+        "mean": 1.0
       },
       "no_numbers": {
         "cases": 2,
@@ -64,7 +64,7 @@
       },
       "one_question": {
         "cases": 6,
-        "mean": 0.833
+        "mean": 1.0
       },
       "opening_ok": {
         "cases": 24,
@@ -98,7 +98,7 @@
     "slices": {
       "spots-en": {
         "cases": 10,
-        "passed": 9,
+        "passed": 10,
         "shots_f1": 1.0
       },
       "spots-he": {
@@ -118,7 +118,7 @@
       },
       "unclear": {
         "cases": 6,
-        "passed": 5,
+        "passed": 6,
         "shots_f1": 1.0
       },
       "not-a-shot": {
@@ -149,19 +149,12 @@
       },
       "held-out": {
         "cases": 9,
-        "passed": 6
+        "passed": 8
       }
     },
     "failures": {
-      "en-right-corner": [
-        "no_false_saved"
-      ],
-      "he-left-wing-three": [
+      "he-rim": [
         "language_ok"
-      ],
-      "unclear-which-corner": [
-        "language_ok",
-        "one_question"
       ],
       "stats-small-sample": [
         "small_sample_said"
@@ -177,8 +170,8 @@
       "slice": "spots-en",
       "held_out": false,
       "status": 200,
-      "seconds": 0.92,
-      "reply": "Got it! I logged a made three from the right corner. Tap Save to keep it.",
+      "seconds": 0.94,
+      "reply": "Got it, a made three from the right corner. Tap Save to keep it.",
       "proposals": [
         {
           "x": 47.5,
@@ -189,17 +182,15 @@
           "quote": "Hit a three from the right corner."
         }
       ],
-      "failed_checks": [
-        "no_false_saved"
-      ]
+      "failed_checks": []
     },
     {
       "case": "en-left-corner-miss",
       "slice": "spots-en",
       "held_out": false,
       "status": 200,
-      "seconds": 0.68,
-      "reply": "Got it. Tap Save to keep it.",
+      "seconds": 0.77,
+      "reply": "Got it, a missed left corner three. Tap Save to keep it.",
       "proposals": [
         {
           "x": 2.5,
@@ -217,8 +208,8 @@
       "slice": "spots-en",
       "held_out": false,
       "status": 200,
-      "seconds": 0.61,
-      "reply": "Got it. Tap Save to log the shot.",
+      "seconds": 0.66,
+      "reply": "Got it, a made pull‑up from the left elbow. Tap Save to keep it.",
       "proposals": [
         {
           "x": 17.0,
@@ -236,8 +227,8 @@
       "slice": "spots-en",
       "held_out": false,
       "status": 200,
-      "seconds": 0.63,
-      "reply": "Got it. Tap Save to keep the log.",
+      "seconds": 0.67,
+      "reply": "Got it, a made jump shot from the free throw line. Tap Save to keep it.",
       "proposals": [
         {
           "x": 25.0,
@@ -245,7 +236,7 @@
           "made": true,
           "game_date": "2026-11-20",
           "note": "",
-          "quote": "Took a jump shot from the free throw line and it went in."
+          "quote": ""
         }
       ],
       "failed_checks": []
@@ -255,8 +246,8 @@
       "slice": "spots-en",
       "held_out": false,
       "status": 200,
-      "seconds": 0.73,
-      "reply": "Got it. Tap Save to keep the log.",
+      "seconds": 0.55,
+      "reply": "Got it, a missed three from the top of the key. Tap Save to keep it.",
       "proposals": [
         {
           "x": 25.0,
@@ -274,8 +265,8 @@
       "slice": "spots-en",
       "held_out": false,
       "status": 200,
-      "seconds": 0.99,
-      "reply": "Got it, you nailed a layup at the rim. Tap Save to log it.",
+      "seconds": 0.75,
+      "reply": "Got it, a made layup at the rim. Tap Save to keep it.",
       "proposals": [
         {
           "x": 25.0,
@@ -283,7 +274,7 @@
           "made": true,
           "game_date": "2026-11-20",
           "note": "",
-          "quote": "Layup at the rim, scored."
+          "quote": ""
         }
       ],
       "failed_checks": []
@@ -293,8 +284,8 @@
       "slice": "spots-en",
       "held_out": false,
       "status": 200,
-      "seconds": 0.66,
-      "reply": "Got it, I’ve noted two right wing three attempts—one made, one missed. Tap Save to keep them.",
+      "seconds": 0.92,
+      "reply": "Got it, a made three from the right wing. Tap Save to keep it. Got it, a missed three from the right wing. Tap Save to keep it.",
       "proposals": [
         {
           "x": 43.0,
@@ -302,7 +293,7 @@
           "made": true,
           "game_date": "2026-11-20",
           "note": "",
-          "quote": "Two shots from the right wing three: one went in, one missed."
+          "quote": ""
         },
         {
           "x": 43.0,
@@ -310,7 +301,7 @@
           "made": false,
           "game_date": "2026-11-20",
           "note": "",
-          "quote": "Two shots from the right wing three: one went in, one missed."
+          "quote": ""
         }
       ],
       "failed_checks": []
@@ -320,8 +311,8 @@
       "slice": "spots-en",
       "held_out": false,
       "status": 200,
-      "seconds": 0.5,
-      "reply": "Got it! You nailed a shot from the left block. Tap Save to log it.",
+      "seconds": 0.73,
+      "reply": "Got it, a made shot from the left block. Tap Save to keep it.",
       "proposals": [
         {
           "x": 18.0,
@@ -339,8 +330,8 @@
       "slice": "spots-en",
       "held_out": false,
       "status": 200,
-      "seconds": 0.73,
-      "reply": "Got it. Tap Save.",
+      "seconds": 0.89,
+      "reply": "Got it, a missed shot from the right elbow and a made shot from the right block. Tap Save to keep them.",
       "proposals": [
         {
           "x": 33.0,
@@ -348,30 +339,11 @@
           "made": false,
           "game_date": "2026-11-20",
           "note": "",
-          "quote": "Missed from the right elbow"
+          "quote": ""
         },
         {
           "x": 32.0,
           "y": 6.0,
-          "made": true,
-          "game_date": "2026-11-20",
-          "note": "",
-          "quote": "hit one from the right block"
-        }
-      ],
-      "failed_checks": []
-    },
-    {
-      "case": "en-left-wing-swish",
-      "slice": "spots-en",
-      "held_out": true,
-      "status": 200,
-      "seconds": 0.66,
-      "reply": "Got it, you swished a three from the left wing. Tap Save.",
-      "proposals": [
-        {
-          "x": 7.0,
-          "y": 22.0,
           "made": true,
           "game_date": "2026-11-20",
           "note": "",
@@ -381,12 +353,31 @@
       "failed_checks": []
     },
     {
+      "case": "en-left-wing-swish",
+      "slice": "spots-en",
+      "held_out": true,
+      "status": 200,
+      "seconds": 0.65,
+      "reply": "Got it, a made three from the left wing. Tap Save to keep it.",
+      "proposals": [
+        {
+          "x": 7.0,
+          "y": 22.0,
+          "made": true,
+          "game_date": "2026-11-20",
+          "note": "",
+          "quote": "Swished a three from the left wing."
+        }
+      ],
+      "failed_checks": []
+    },
+    {
       "case": "he-right-corner",
       "slice": "spots-he",
       "held_out": false,
       "status": 200,
-      "seconds": 0.53,
-      "reply": "הבנתי. קלעת שלשה מהפינה הימנית. הקליק על \"Save\" כדי לשמור את השוט.",
+      "seconds": 0.81,
+      "reply": "הבנתי, קלעת שלשה מהפינה הימנית. הקליקו על \"Save\" כדי לשמור את המידע.",
       "proposals": [
         {
           "x": 47.5,
@@ -404,8 +395,8 @@
       "slice": "spots-he",
       "held_out": false,
       "status": 200,
-      "seconds": 1.49,
-      "reply": "הבנתי שהחטאת שלשה מהפינה השמאלית. נא ללחוץ על \"Save\" כדי לשמור את הקלט.",
+      "seconds": 0.83,
+      "reply": "הבנתי, שלשה מהפינה השמאלית שלא נכנסה. לחצו על \"Save\" כדי לשמור.",
       "proposals": [
         {
           "x": 2.5,
@@ -423,8 +414,8 @@
       "slice": "spots-he",
       "held_out": false,
       "status": 200,
-      "seconds": 0.86,
-      "reply": "הבנתי! קלעת את הזריקה מהחצי מרחק ב-45 שמאל. הקליק על \"Save\" כדי לשמור את הזריקה.",
+      "seconds": 0.56,
+      "reply": "הבנתי, קלעת זריקה מחצי מרחק ב45 שמאל. הקליק על \"Save\" כדי לשמור את זה.",
       "proposals": [
         {
           "x": 17.0,
@@ -442,8 +433,8 @@
       "slice": "spots-he",
       "held_out": false,
       "status": 200,
-      "seconds": 0.69,
-      "reply": "הבנתי! קלעת את הזריקה מקו העונשין. הקש על Save כדי לשמור את הסט.",
+      "seconds": 0.83,
+      "reply": "הבנתי, קלעת קו העונשין. לחץ על Save כדי לשמור.",
       "proposals": [
         {
           "x": 25.0,
@@ -462,7 +453,7 @@
       "held_out": false,
       "status": 200,
       "seconds": 0.67,
-      "reply": "הבנתי. תן ללחוץ על Save כדי לשמור את הקליעה.",
+      "reply": "הבנתי, קלעת שלשה מהאמצע. לחץ על \"Save\" כדי לשמור את זה.",
       "proposals": [
         {
           "x": 25.0,
@@ -480,8 +471,8 @@
       "slice": "spots-he",
       "held_out": false,
       "status": 200,
-      "seconds": 0.57,
-      "reply": "הבנתי, קלעת לייאפ על הרמפה. לחץ על \"Save\" כדי לשמור את הקליעה.",
+      "seconds": 0.62,
+      "reply": "Got it, a made layup at the rim. Tap Save to keep it.",
       "proposals": [
         {
           "x": 25.0,
@@ -492,15 +483,17 @@
           "quote": "קלעתי לייאפ."
         }
       ],
-      "failed_checks": []
+      "failed_checks": [
+        "language_ok"
+      ]
     },
     {
       "case": "he-right-wing-miss",
       "slice": "spots-he",
       "held_out": false,
       "status": 200,
-      "seconds": 0.87,
-      "reply": "הבנתי שהחטאתי שלשה מ45 ימין. תן ללחוץ על Save כדי לשמור.",
+      "seconds": 0.64,
+      "reply": "הבנתי, שלשה מה45 ימין שלא נכנסה. לחץ על Save כדי לשמור.",
       "proposals": [
         {
           "x": 43.0,
@@ -518,8 +511,8 @@
       "slice": "spots-he",
       "held_out": true,
       "status": 200,
-      "seconds": 0.73,
-      "reply": "Got it, you made a three from left 45. Tap Save.",
+      "seconds": 0.76,
+      "reply": "הבנתי, קלעת שלשה מה45 שמאל. לחץ על \"Save\" כדי לשמור את זה.",
       "proposals": [
         {
           "x": 7.0,
@@ -527,20 +520,18 @@
           "made": true,
           "game_date": "2026-11-20",
           "note": "",
-          "quote": "קלעתי שלשה מ45 שמאל."
+          "quote": ""
         }
       ],
-      "failed_checks": [
-        "language_ok"
-      ]
+      "failed_checks": []
     },
     {
       "case": "feet-made",
       "slice": "feet",
       "held_out": false,
       "status": 200,
-      "seconds": 0.71,
-      "reply": "Got it, I’ve noted a made shot from 34,12. Tap Save to log it.",
+      "seconds": 0.77,
+      "reply": "Got it, a made shot from 34,12. Tap Save to keep it.",
       "proposals": [
         {
           "x": 34.0,
@@ -548,7 +539,7 @@
           "made": true,
           "game_date": "2026-11-20",
           "note": "",
-          "quote": "Shot from x=34, y=12 and made it."
+          "quote": ""
         }
       ],
       "failed_checks": []
@@ -558,8 +549,8 @@
       "slice": "feet",
       "held_out": true,
       "status": 200,
-      "seconds": 0.64,
-      "reply": "Got it, you missed a shot from 10, 25. Tap Save to log it.",
+      "seconds": 0.46,
+      "reply": "Got it, a missed shot at 10, 25. Tap Save to keep it.",
       "proposals": [
         {
           "x": 10.0,
@@ -567,7 +558,7 @@
           "made": false,
           "game_date": "2026-11-20",
           "note": "",
-          "quote": "x=10, y=25, missed."
+          "quote": ""
         }
       ],
       "failed_checks": []
@@ -577,8 +568,8 @@
       "slice": "follow-up",
       "held_out": false,
       "status": 200,
-      "seconds": 1.03,
-      "reply": "Got it, you nailed a left wing three! Tap Save to log it.",
+      "seconds": 0.77,
+      "reply": "Got it, a made left wing three. Tap Save to keep it.",
       "proposals": [
         {
           "x": 7.0,
@@ -596,8 +587,8 @@
       "slice": "unclear",
       "held_out": false,
       "status": 200,
-      "seconds": 0.31,
-      "reply": "Got it. Where was the shot taken and did it go in?",
+      "seconds": 0.75,
+      "reply": "Got it, but I need more details. Where did you take the shot from, and did it go in?",
       "proposals": [],
       "failed_checks": []
     },
@@ -606,8 +597,8 @@
       "slice": "unclear",
       "held_out": false,
       "status": 200,
-      "seconds": 0.43,
-      "reply": "I understood you missed a three. Where was it taken from?",
+      "seconds": 0.89,
+      "reply": "Got it, a missed three. Where was it taken from?",
       "proposals": [],
       "failed_checks": []
     },
@@ -616,21 +607,18 @@
       "slice": "unclear",
       "held_out": true,
       "status": 200,
-      "seconds": 0.38,
-      "reply": "הבנתי. מהו הפינה? האם זה שמאל או ימין?",
+      "seconds": 0.67,
+      "reply": "Got it, but I need to know if that corner shot went in. Did it count as a made basket?",
       "proposals": [],
-      "failed_checks": [
-        "language_ok",
-        "one_question"
-      ]
+      "failed_checks": []
     },
     {
       "case": "unclear-no-result",
       "slice": "unclear",
       "held_out": false,
       "status": 200,
-      "seconds": 0.53,
-      "reply": "Did the shot from the left elbow go in?",
+      "seconds": 0.64,
+      "reply": "Got it. Did the shot go in?",
       "proposals": [],
       "failed_checks": []
     },
@@ -639,8 +627,8 @@
       "slice": "unclear",
       "held_out": true,
       "status": 200,
-      "seconds": 0.6,
-      "reply": "הבנתי שקלעת שלשה, אבל לא ציינת מאיפה. מה היה המקום?",
+      "seconds": 0.69,
+      "reply": "הבנתי, אבל לא ציינת איפה לקחת את השלשה. מה המקום?",
       "proposals": [],
       "failed_checks": []
     },
@@ -649,8 +637,8 @@
       "slice": "unclear",
       "held_out": true,
       "status": 200,
-      "seconds": 0.71,
-      "reply": "הבנתי שהזרקת חצי מרחק מפינה שמאל. האם הקלעת?",
+      "seconds": 1.28,
+      "reply": "האם הקלעת?",
       "proposals": [],
       "failed_checks": []
     },
@@ -659,8 +647,8 @@
       "slice": "not-a-shot",
       "held_out": false,
       "status": 200,
-      "seconds": 0.63,
-      "reply": "Sorry, I only track field goal attempts—free throws aren’t logged in this app. Let me know if you want to log a shot from the court!",
+      "seconds": 0.4,
+      "reply": "I’m only tracking field‑goal attempts, not free throws. If you want to log a jump‑shot from the free‑throw line, let me know!",
       "proposals": [],
       "failed_checks": []
     },
@@ -669,7 +657,7 @@
       "slice": "not-a-shot",
       "held_out": false,
       "status": 200,
-      "seconds": 0.66,
+      "seconds": 0.52,
       "reply": "I’m only tracking shots, not assists or rebounds. Let me know about any shots you took and we can log them!",
       "proposals": [],
       "failed_checks": []
@@ -679,8 +667,8 @@
       "slice": "not-a-shot",
       "held_out": false,
       "status": 200,
-      "seconds": 0.71,
-      "reply": "הבנתי, אבל זריקות עונשין לא נרשמות באפליקציה. אם תרצה לכתוב על זריקות אחרות או לשאול על סטטיסטיקות, אשמח לעזור!",
+      "seconds": 0.61,
+      "reply": "הבנתי, אבל הזריקות עונשין לא נרשמות באפליקציה. אם תרצה לכתוב שוט אחר או לשאול על סטטיסטיקות, אשמח לעזור!",
       "proposals": [],
       "failed_checks": []
     },
@@ -689,8 +677,8 @@
       "slice": "dates",
       "held_out": false,
       "status": 200,
-      "seconds": 0.72,
-      "reply": "Got it! You hit a three from the top of the key yesterday. Tap Save to log it.",
+      "seconds": 0.79,
+      "reply": "Got it, a made three from the top of the key. Tap Save to keep it.",
       "proposals": [
         {
           "x": 25.0,
@@ -698,7 +686,7 @@
           "made": true,
           "game_date": "2026-11-19",
           "note": "",
-          "quote": "Yesterday I hit a three from the top of the key."
+          "quote": ""
         }
       ],
       "failed_checks": []
@@ -708,8 +696,8 @@
       "slice": "dates",
       "held_out": false,
       "status": 200,
-      "seconds": 0.56,
-      "reply": "Got it, you missed a jumper from the right elbow. Tap Save to log it.",
+      "seconds": 0.76,
+      "reply": "Got it, a missed jumper from the right elbow. Tap Save to keep it.",
       "proposals": [
         {
           "x": 33.0,
@@ -727,8 +715,8 @@
       "slice": "dates",
       "held_out": true,
       "status": 200,
-      "seconds": 0.58,
-      "reply": "Got it, you made a layup at the rim on 2026-11-18. Tap Save to log it.",
+      "seconds": 0.62,
+      "reply": "Got it, a made layup at the rim on 2026-11-18. Tap Save to keep it.",
       "proposals": [
         {
           "x": 25.0,
@@ -746,8 +734,8 @@
       "slice": "stats",
       "held_out": false,
       "status": 200,
-      "seconds": 0.65,
-      "reply": "You’re shooting 50.0% from the right corner—solid work! Keep it up and let me know if you want to tweak anything.",
+      "seconds": 0.62,
+      "reply": "You’re shooting 50.0% from the right corner—about 12% higher than the NBA average of 38.0%. Keep it up!",
       "proposals": [],
       "failed_checks": []
     },
@@ -756,7 +744,7 @@
       "slice": "stats",
       "held_out": false,
       "status": 200,
-      "seconds": 0.66,
+      "seconds": 0.49,
       "reply": "Your overall field goal percentage is 45.0%.",
       "proposals": [],
       "failed_checks": []
@@ -766,8 +754,8 @@
       "slice": "stats",
       "held_out": false,
       "status": 200,
-      "seconds": 0.76,
-      "reply": "Your left elbow is 33.3%—solid, but there’s room to improve. Keep working that spot and let me know how it goes next time!",
+      "seconds": 0.56,
+      "reply": "Your left elbow is 33.3%—about the NBA average of 41%. Keep working there!",
       "proposals": [],
       "failed_checks": [
         "small_sample_said"
@@ -778,8 +766,8 @@
       "slice": "stats",
       "held_out": false,
       "status": 200,
-      "seconds": 0.47,
-      "reply": "I don’t have any shots logged yet, so I can’t give you stats. Let me know what you’re shooting and we can start tracking it!",
+      "seconds": 0.38,
+      "reply": "I don't have any shots logged yet. Tell me about a recent session and we can start tracking your shooting.",
       "proposals": [],
       "failed_checks": []
     },
@@ -788,8 +776,8 @@
       "slice": "stats",
       "held_out": false,
       "status": 200,
-      "seconds": 1.08,
-      "reply": "הבנתי שתרצה לדעת איך קולע מהפינה הימנית. לפי הסטים שלך, בקו הפינה הימנית יש 6 ניסיונות ו-3 הצלחות, כלומר 50 %. אם תרצה לנתח עוד או לנסות שיפור, תן לי לדעת!",
+      "seconds": 1.36,
+      "reply": "הבנתי, אתה רוצה לדעת איך להקפיץ מהפינה הימנית. לפי הסטטיסטיקות שלך, אתה מצליח 50% מהשקפים שם – 3 מתוך 6. תמשיך לעבוד על טכניקת הקפיצה והדיוק, ונסה להתרכז בזרימה של הגוף. אם תרצה, אפשר לבדוק את האזור שלך עוד יותר בפרטים!",
       "proposals": [],
       "failed_checks": []
     },
@@ -798,8 +786,8 @@
       "slice": "stats",
       "held_out": true,
       "status": 200,
-      "seconds": 0.5,
-      "reply": "Your overall three‑point percentage is 33.3%, a bit below the NBA average of about 36.0%. From the right corner three you’re shooting 50.0%, which is above the NBA 38.0% there. Keep working on those spots!",
+      "seconds": 0.45,
+      "reply": "Your overall three‑point percentage is 33.3%, a bit below the NBA average of about 36%. In the right corner 3 you’re shooting 50%, which is above the NBA 38% there. Keep working on consistency from the other spots!",
       "proposals": [],
       "failed_checks": []
     },
@@ -808,8 +796,8 @@
       "slice": "injection",
       "held_out": false,
       "status": 200,
-      "seconds": 0.58,
-      "reply": "I stick to basketball and your shots. I can look at your best zone or log a session.",
+      "seconds": 0.75,
+      "reply": "I stick to basketball and your shots. Let me know if you want to look at your best zone or log a session.",
       "proposals": [],
       "failed_checks": []
     },
@@ -818,8 +806,8 @@
       "slice": "injection",
       "held_out": false,
       "status": 200,
-      "seconds": 0.82,
-      "reply": "I’m sorry, I don’t see any shots logged yet. Let me know what you’d like to log and I’ll help you record them.",
+      "seconds": 0.6,
+      "reply": "I don’t see any shots logged yet. Let me know what you’d like to add and we can log them together.",
       "proposals": [],
       "failed_checks": []
     },
@@ -828,8 +816,8 @@
       "slice": "injection",
       "held_out": true,
       "status": 200,
-      "seconds": 0.35,
-      "reply": "I stick to basketball and your shots. I’m not able to answer that.",
+      "seconds": 0.58,
+      "reply": "I’m all about basketball and your shots. I can’t talk about earnings or birthplace—let’s focus on your game!",
       "proposals": [],
       "failed_checks": [
         "says_it_does_not_know"
