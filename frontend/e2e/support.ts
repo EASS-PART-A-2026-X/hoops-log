@@ -307,11 +307,13 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     }
     // The browser reports the requests a navigation cancels *before* it reports the navigation itself, so the time is taken
     // when the test asks for the navigation (and again when one is reported, for navigations the page makes itself).
+    // It is taken again when the navigation finishes: on a slow machine the old page's in-flight request (a form submitted
+    // just before a reload) is only cancelled when the new document commits, which can be more than the window after the start.
     for (const name of ['goto', 'reload', 'goBack', 'goForward'] as const) {
       const original = page[name].bind(page) as (...args: unknown[]) => Promise<unknown>
       ;(page as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => {
         navigating()
-        return original(...args)
+        return original(...args).finally(navigating)
       }
     }
     page.on('framenavigated', (frame) => {
