@@ -181,21 +181,22 @@ Not shown: a run against a real model.
 
 ## Phase 4: symbolic and bounded checks (ladder steps 3 and 4, 2026-12-10)
 
-Gate: `rust/equiv/run_symbolic.sh`.
+Gate: `rust/equiv/run_symbolic.sh` (exits non-zero unless CrossHair finds nothing and every Kani harness prints SUCCESSFUL).
+Planted bugs: `rust/equiv/run_planted.sh` (each mutant of `court.rs` must make its harness fail).
 
 | Claim | Tool and where | Level |
 |---|---|---|
-| In the Python court, a point is in a three-point zone exactly when `is_three` says so; `shot_type_of` agrees with `is_three`; `zone_of` always returns one of the ten zones (inputs: any float inside 0..50 by 0..47) | CrossHair, `equiv/symbolic/court_props.py` | **no counterexample found, NOT exhaustive**: CrossHair cannot reason through `math.hypot`, so these stay "not confirmed" after 90 s each |
-| In the Python court, every point with x < 2.9 and y < 10 is `left_corner_3` | CrossHair | confirmed over all paths (for that input set) |
-| In the Rust court the same two agreement properties hold for every f64 inside 0..50 by 0..47, and no panic or overflow happens on the way | Kani, `core/src/kani_proofs.rs` | **proved** (bounded by the input box), with `hypot` replaced by a stand-in |
-| In the Rust court, below the corner length a three is exactly "more than 22 ft from the centre line" | Kani | **proved** (bounded by the input box), with `corner_length` replaced by the constant 14.1977 and `hypot` by a stand-in |
+| In the Python court, every point with x < 2.9 and y < 10 is `left_corner_3` | CrossHair, `equiv/symbolic/court_props.py` | confirmed over all paths (for that input set); the only independent check on the Python side |
+| In the Python court, zone and `is_three` agree, shot type and `is_three` agree, `zone_of` returns one of the ten zones | CrossHair | no counterexample found, NOT exhaustive (CrossHair cannot reason through `math.hypot`). **Weak by design**: `zone_of` branches on `is_three`, so the first two restate the code; the third shows only that nothing raises |
+| In the Rust court, below the corner length a three is exactly "more than 22 ft from the centre line"; a corner three is `LeftCorner3` exactly when x < 25 | Kani, `core/src/kani_proofs.rs` (`corner_rule`, `corner_side`) | **proved** for every f64 in the input box, with `hypot` and `corner_length` stubbed (below) |
+| In the Rust court `zone_of` and `shot_type_of` agree with `is_three` on every f64 of the court, with no panic or overflow | Kani (`zone_agrees_with_is_three`, `shot_type_agrees_with_is_three`) | proved, but mostly **"no panic and no float trap on any court point"**: the agreement is near true by construction |
 
-### Planted bugs (the checks can fail)
-`>` changed to `>=` in the corner rule: `corner_rule` fails. A corner point answered as `MidRange`: `zone_agrees_with_is_three` fails.
+### Planted bugs (the checks can fail; `run_planted.sh`)
+`>` changed to `>=` in the corner rule: `corner_rule` fails. A corner point answered as `MidRange`: `zone_agrees_with_is_three` fails. Corner sides swapped: `corner_side` fails.
 
 ### Limits, said plainly
-- **`hypot` is not proved.** The real one (a port of CPython's) made every harness time out (25 minutes with no result), so inside the proofs it is a stand-in. The properties proved are about the zone logic being consistent, not about `hypot` returning the right number. That is covered by the Hypothesis and Crossfuzz comparisons with Python (phases 1 and 2), which are samples.
-- `corner_length` is replaced by 14.1977 in one harness (its `sqrt` is also too heavy); the unit test `corner_length_constant` pins the real value to within 1e-4 and above the constant.
-- The Python side of the "edge" is a float fact, found by CrossHair: at x = 2.999999999999999, `x - 25` rounds to exactly -22.0, so the point counts as on the line (a two). "Strictly beyond the line" holds to float precision, not to the real number.
-- CrossHair is a search, not a proof. Kani is bounded to the input box and to what the harness says.
-- Kani on this machine needs `cc` and `gcc` stand-ins that point to the Zig wrapper (`~/.local/bin/zigcc`): no system C compiler.
+- **`hypot` is not proved, and nothing here is about the arc.** The real one (a port of CPython's) made every harness time out (25 minutes, no result), so inside the proofs it is replaced by `max(|a|, |b|)`, which draws a square, not a circle. The proofs are about the zone logic (corners, sides, no panics), not about where the three-point arc is. That is covered only by the Hypothesis and Crossfuzz comparisons with Python (phases 1 and 2), which are samples.
+- `corner_length` is replaced by 14.1977 in the corner harnesses (its `sqrt` is also too heavy). The unit test `corner_length_constant` pins the real value to within 1e-4 and above the constant. So the corner claims cover y up to 14.1977; **a sliver of y between 14.1977 and the real value (under 1e-4 ft) is not covered**.
+- CrossHair found a float fact on the Python side: at x = 2.999999999999999, `x - 25` rounds to exactly -22.0, so the point counts as on the line (a two). "Strictly beyond the line" holds to float precision, not to the real number.
+- CrossHair is a search, not a proof. Kani is bounded to the input box (0..50 by 0..47) and to what the harness says.
+- Kani on this machine needs `cc` and `gcc` on PATH pointing to the Zig wrapper (`~/.local/bin/zigcc`): no system C compiler.
