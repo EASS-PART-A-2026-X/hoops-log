@@ -251,16 +251,16 @@ The tests prove the code handles an answer. An **evaluation** asks how good the 
 - **Not measured:** tone and helpfulness (no judge, so no number), a real model's speed under load, life facts about the real Deni beyond "says it does not know", and Hebrew beyond the 12 cases (the author, a native speaker, reviewed those 12 and reworded several). Some Hebrew wording is still odd.
 
 ### Real-model results (Groq, 2026-12-09, 42 cases, same checks)
-Model: gpt-oss-20b. Four versions of the prompt, the same 42 cases, in `ai-service/evals/results/`: `first-prompt` (as first written), `second-prompt` (Hebrew fixes), `third-prompt` (free-throw and "recorded" fix) and the file with no suffix (the last edit: never say a shot was logged, recorded or noted before Save). Passed = every check on the case passed. All 42 cases got a real reply in every run.
+Models: gpt-oss-20b (backup) and gpt-oss-120b (main). Four versions of the prompt, the same 42 cases, in `ai-service/evals/results/`: `first-prompt` (as first written), `second-prompt` (Hebrew fixes), `third-prompt` (free-throw and "recorded" fix) and the file with no suffix (the last edit: never say a shot was logged, recorded or noted before Save). The 120b files are `first-prompt`, `second-prompt` and `third-prompt-busy` (2 unanswered cases). Passed = every check on the case passed. "Answered" is how many got a real reply; a "busy" (429) answer counts as unanswered.
 
-| Prompt | passed / answered | Hebrew spots |
-|---|---|---|
-| first | 29 / 42 | 1 of 8 |
-| second | 37 / 42 | 7 of 8 |
-| third | 35 / 42 | 6 of 8 |
-| last | **39 / 42** (31 of 33 development, 8 of 9 held out) | 7 of 8 |
+| Prompt | gpt-oss-20b passed / answered | Hebrew spots | gpt-oss-120b passed / answered | Hebrew spots |
+|---|---|---|---|---|
+| first | 29 / 42 | 1 of 8 | 32 / 36 | 6 of 8 |
+| second | 37 / 42 | 7 of 8 | 22 / 30 | 8 of 8 |
+| third | 35 / 42 | 6 of 8 | 36 / 40 | 8 of 8 |
+| last | **39 / 42** (31 of 33 development, 8 of 9 held out) | 7 of 8 | - | - |
 
-What the changes did: the Hebrew fix raised Hebrew spot sentences (the standard place phrases) a lot. Caution: the prompt now lists some of those Hebrew phrases, and the cases use the same phrases, so part of that gain is the model being told the phrases, not understanding Hebrew in general. Along the way the prompt made "I made two free throws" in Hebrew propose two shots, and replies said "I recorded it" before Save. The third prompt fixed the free throws (nothing is proposed now); the last one removed the false "I've logged it" claims. Known weak spots that remain: it does not warn that a stat rests on a few shots, it does not answer "are you the real Deni?" with "I don't know", and one Hebrew reply is judged to be in the wrong language. A model answers a little differently each time, so one run is a snapshot: a difference of one or two cases (such as 37 against 35 above) may be noise. The same Groq quota serves the live app.
+What the changes did: the Hebrew fix raised Hebrew spot sentences (the standard place phrases) a lot. Caution: the prompt now lists some of those Hebrew phrases, and the cases use the same phrases, so part of that gain is the model being told the phrases, not understanding Hebrew in general. Along the way the prompt made "I made two free throws" in Hebrew propose two shots, and replies said "I recorded it" before Save. The third prompt fixed the free throws (nothing is proposed now); the last one removed the false "I've logged it" claims. Known weak spots that remain: it does not warn that a stat rests on a few shots, it does not answer "are you the real Deni?" with "I don't know", and one Hebrew reply is judged to be in the wrong language. A model answers a little differently each time, so one run per model is a snapshot: a difference of one or two cases (such as 37 against 35 above) may be noise. The 120b rows with fewer than 42 answered cannot be compared with the others. The same Groq quota serves the live app.
 
 ```bash
 cd ai-service
