@@ -178,3 +178,24 @@ Found while fixing: the equivalence environment installed newer pydantic and ema
 both spaces and `_`, ties when printing a float, the message for an infinite date, and a huge negative float as a count.
 
 Not shown: a run against a real model.
+
+## Phase 4: symbolic and bounded checks (ladder steps 3 and 4, 2026-12-10)
+
+Gate: `rust/equiv/run_symbolic.sh`.
+
+| Claim | Tool and where | Level |
+|---|---|---|
+| In the Python court, a point is in a three-point zone exactly when `is_three` says so; `shot_type_of` agrees with `is_three`; `zone_of` always returns one of the ten zones (inputs: any float inside 0..50 by 0..47) | CrossHair, `equiv/symbolic/court_props.py` | **no counterexample found, NOT exhaustive**: CrossHair cannot reason through `math.hypot`, so these stay "not confirmed" after 90 s each |
+| In the Python court, every point with x < 2.9 and y < 10 is `left_corner_3` | CrossHair | confirmed over all paths (for that input set) |
+| In the Rust court the same two agreement properties hold for every f64 inside 0..50 by 0..47, and no panic or overflow happens on the way | Kani, `core/src/kani_proofs.rs` | **proved** (bounded by the input box), with `hypot` replaced by a stand-in |
+| In the Rust court, below the corner length a three is exactly "more than 22 ft from the centre line" | Kani | **proved** (bounded by the input box), with `corner_length` replaced by the constant 14.1977 and `hypot` by a stand-in |
+
+### Planted bugs (the checks can fail)
+`>` changed to `>=` in the corner rule: `corner_rule` fails. A corner point answered as `MidRange`: `zone_agrees_with_is_three` fails.
+
+### Limits, said plainly
+- **`hypot` is not proved.** The real one (a port of CPython's) made every harness time out (25 minutes with no result), so inside the proofs it is a stand-in. The properties proved are about the zone logic being consistent, not about `hypot` returning the right number. That is covered by the Hypothesis and Crossfuzz comparisons with Python (phases 1 and 2), which are samples.
+- `corner_length` is replaced by 14.1977 in one harness (its `sqrt` is also too heavy); the unit test `corner_length_constant` pins the real value to within 1e-4 and above the constant.
+- The Python side of the "edge" is a float fact, found by CrossHair: at x = 2.999999999999999, `x - 25` rounds to exactly -22.0, so the point counts as on the line (a two). "Strictly beyond the line" holds to float precision, not to the real number.
+- CrossHair is a search, not a proof. Kani is bounded to the input box and to what the harness says.
+- Kani on this machine needs `cc` and `gcc` stand-ins that point to the Zig wrapper (`~/.local/bin/zigcc`): no system C compiler.

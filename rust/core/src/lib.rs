@@ -14,3 +14,6 @@ pub mod pyfloat;
 pub mod pyjson;
 pub mod text;
 pub mod validate;
+
+#[cfg(kani)]
+mod kani_proofs;
