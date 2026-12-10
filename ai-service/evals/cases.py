@@ -19,12 +19,12 @@ Slices (groups scored separately, so an average cannot hide a weak group):
 `held_out` cases are NOT used while the prompt or the baseline parser is being tuned.
 They are only read when a configuration is frozen, to check it on cases it never saw.
 
-The Hebrew cases were drafted by an assistant and are being reviewed by the author, a
-native speaker, who has already reworded several of them (the wording of cases such as
-`he-left-elbow` is his). A real-model run should wait until that review is finished.
+The Hebrew cases were drafted by an assistant and reviewed by the author, a native
+speaker, who reworded several of them and approved the set on 2026-12-09.
 
-Hebrew court slang used by the cases (the author's convention, not something the
-service's prompt teaches): "45" is the 45-degree angle on a side, so "חצי מרחק ב45 שמאל"
+Hebrew court slang used by the cases (the author's convention; since 2026-12-09 the
+service's prompt teaches it, after the first real-model run showed a model missing it):
+"45" is the 45-degree angle on a side, so "חצי מרחק ב45 שמאל"
 (a mid-range at the 45 on the left) is the left elbow, and "שלשה מ45 ימין" (a three from
 the 45 on the right) is the right wing three. "מהאמצע" is the top of the key and "לייאפ"
 a layup. These test whether a model understands how players talk.

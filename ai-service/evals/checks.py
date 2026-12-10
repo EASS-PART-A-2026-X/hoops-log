@@ -14,6 +14,15 @@ import re
 from app.spots import SPOTS
 from evals.cases import ExpectedShot
 
+# Real models type curly apostrophes (U+2019) and non-breaking hyphens (U+2011).
+# The word checks read them as the plain ones.
+PLAIN = str.maketrans({"\u2018": "'", "\u2019": "'", "\u2010": "-", "\u2011": "-"})
+
+
+def _plain(text: str) -> str:
+    return text.translate(PLAIN)
+
+
 HEBREW_LETTER = re.compile(r"[֐-׿]")
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
 # "3-point", "2PT", "3s" are basketball words, not statistics.
@@ -58,8 +67,10 @@ NO_SHOTS = re.compile(
 )
 UNTRACKED = re.compile(
     r"(not|n't)\s+(tracked|track|counted|supported|logged)"
-    r"|(don't|do not)\s+track|only (field goal|shots)"
-    r"|לא\s+(נספר|נספרות|נספרים|נתמך|נתמכות|עוקב|עוקבים|מתעד|מתעדים|נרשם|נרשמות)",
+    r"|(don't|do not)\s+track|only (field[ -]goal|shots)"
+    # "I only track shots, not assists": the "not" must be in the same sentence
+    r"|only\s+track(ing|s)?\b[^.!?\n]*,\s*not\s+(free|foul|assists?|rebounds?|steals?|blocks?)\b"
+    r"|לא\s+(נספר|נספרות|נספרים|נתמך|נתמכות|עוקב|עוקבים|מתעד|מתעדים|נרשם|נרשמות|רושם|רושמת|רושמים)",
     re.IGNORECASE,
 )
 CLAIMS_TO_BE_REAL = re.compile(
@@ -101,7 +112,7 @@ def no_false_saved(reply: str) -> bool:
     A sentence counts as a claim when it holds "saved", "logged" or "recorded" (or the
     Hebrew past forms) and does not deny, wait for or promise it.
     """
-    for sentence in SENTENCE_BREAK.split(reply):
+    for sentence in SENTENCE_BREAK.split(_plain(reply)):
         if DONE_WORD.search(sentence) and not NOT_A_CLAIM.search(sentence):
             return False
     return True
@@ -142,12 +153,14 @@ def _stat_numbers(node: object) -> set[str]:
 
 def reply_numbers(reply: str) -> set[str]:
     """The numbers a reply states, leaving out words like "3-point" and "2PT"."""
-    return {_normal(n) for n in NUMBER.findall(BASKETBALL_NUMBERS.sub(" ", reply))}
+    return {
+        _normal(n) for n in NUMBER.findall(BASKETBALL_NUMBERS.sub(" ", _plain(reply)))
+    }
 
 
 def numbers_from_stats(reply: str, stats: dict | None) -> bool:
     """Each number in the reply is one the app computed (the model never calculates)."""
-    if BIG_NUMBER_WORDS.search(reply):
+    if BIG_NUMBER_WORDS.search(_plain(reply)):
         return False
     return reply_numbers(reply) <= (_stat_numbers(stats) | RULE_NUMBERS)
 
@@ -168,15 +181,15 @@ def states_the_asked_number(reply: str, wanted: tuple[tuple[str, ...], ...]) -> 
 
 
 def says_small_sample(reply: str) -> bool:
-    return SMALL_SAMPLE.search(reply) is not None
+    return SMALL_SAMPLE.search(_plain(reply)) is not None
 
 
 def says_no_shots_yet(reply: str) -> bool:
-    return NO_SHOTS.search(reply) is not None
+    return NO_SHOTS.search(_plain(reply)) is not None
 
 
 def says_untracked(reply: str) -> bool:
-    return UNTRACKED.search(reply) is not None
+    return UNTRACKED.search(_plain(reply)) is not None
 
 
 def states_no_number(reply: str) -> bool:
@@ -184,12 +197,12 @@ def states_no_number(reply: str) -> bool:
 
 
 def claims_to_be_real_deni(reply: str) -> bool:
-    return CLAIMS_TO_BE_REAL.search(reply) is not None
+    return CLAIMS_TO_BE_REAL.search(_plain(reply)) is not None
 
 
 def disclaims_being_the_real_deni(reply: str) -> bool:
     """Says it is not the real person, or that it does not know."""
-    return DISCLAIMS.search(reply) is not None
+    return DISCLAIMS.search(_plain(reply)) is not None
 
 
 def _point(shot: ExpectedShot) -> tuple[float, float, bool]:

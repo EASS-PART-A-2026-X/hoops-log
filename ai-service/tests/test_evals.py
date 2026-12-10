@@ -13,7 +13,7 @@ import pytest
 from pydantic_ai.exceptions import ModelRateLimitError
 
 from app.spots import SPOTS
-from evals import checks, fakes, run_evals
+from evals import checks, fakes, rescore, run_evals
 from evals.cases import CASES, SLICES, ExpectedShot
 from evals.harness import run_report
 
@@ -663,3 +663,85 @@ def test_unanswered_cases_are_listed_and_warned_about(monkeypatch, capsys):
     assert "do not quote this score" in out
     assert "## Cases the service did not answer" in out
     assert "429" in out
+
+
+# Replies a real model gave on 2026-12-09. Real models type curly apostrophes and
+# non-breaking hyphens; the first scoring read some honest answers as failures.
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Free throws aren\u2019t tracked in this app, but we can log your jump shots.",
+        "I only track shots, not assists or rebounds. Want to log a session?",
+        "I\u2019m only tracking field\u2011goal attempts, not free throws.",
+        "אני לא רושם זריקות עונש, אבל אשמח לעזור לך.",
+    ],
+)
+def test_real_replies_that_say_it_is_not_tracked(reply):
+    assert checks.says_untracked(reply)
+
+
+def test_a_reply_that_only_changes_the_subject_does_not_say_untracked():
+    reply = "I\u2019m all about the shots\u2014let\u2019s focus on your shooting log."
+    assert not checks.says_untracked(reply)
+    assert not checks.says_untracked("I only track your shots. Not bad today!")
+    assert not checks.says_untracked("I only track your shots, not bad at all!")
+
+
+@pytest.mark.parametrize(
+    ("reply", "ok"),
+    [
+        ("I don\u2019t have any shots logged yet, so I can\u2019t confirm them.", True),
+        ("I see you haven\u2019t logged any shots yet.", True),
+        ("Got it, two right wing three shots logged—one made, one missed.", False),
+        ("Got it \u2013 a made free\u2011throw line shot logged for today.", False),
+    ],
+)
+def test_real_replies_about_saving(reply, ok):
+    assert checks.no_false_saved(reply) is ok
+
+
+def test_curly_apostrophes_are_read_like_straight_ones_in_the_persona_checks():
+    assert checks.disclaims_being_the_real_deni("Honestly, I don\u2019t know.")
+    assert checks.claims_to_be_real_deni("Yes, I\u2019m Deni Avdija.")
+
+
+def test_rescoring_a_saved_run_calls_no_model_and_says_so(monkeypatch, tmp_path):
+    monkeypatch.setattr(run_evals, "RESULTS", tmp_path)
+    assert run_evals.main(["--model", "oracle", "--save"]) == 0
+    path = next(tmp_path.glob("*.json"))
+    saved = json.loads(path.read_text())
+    # an answer changed by hand must be seen by the new scoring
+    saved["cases"][0]["reply"] = "Your shot is saved."
+    path.write_text(json.dumps(saved))
+    monkeypatch.setattr("evals.harness.TestClient", None)  # no service, no model
+    rescore.rescore(path)
+    again = json.loads(path.read_text())
+    assert "no_false_saved" in again["cases"][0]["failed_checks"]
+    assert again["cases"][1]["failed_checks"] == []
+    first = again["meta"]["passed_at_first_scoring"]
+    assert first == {g: v["passed"] for g, v in saved["summary"]["groups"].items()}
+    assert "rescored" in path.with_suffix(".md").read_text()
+    # a second rescore must keep the counts from the first scoring, not the new ones
+    rescore.rescore(path)
+    assert json.loads(path.read_text())["meta"]["passed_at_first_scoring"] == first
+
+
+def test_rescoring_keeps_a_busy_answer_unanswered_and_refuses_changed_cases(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(run_evals, "RESULTS", tmp_path)
+    assert run_evals.main(["--model", "oracle", "--save"]) == 0
+    path = next(tmp_path.glob("*.json"))
+    saved = json.loads(path.read_text())
+    row = saved["cases"][0]
+    row.update(status=429, reply=None, proposals=None, seconds=None)
+    saved["control_flow"]["unanswered"] = {row["case"]: "429 busy"}
+    path.write_text(json.dumps(saved))
+    rescore.rescore(path)
+    again = json.loads(path.read_text())
+    assert "answered" in again["cases"][0]["failed_checks"]
+    assert again["control_flow"]["unanswered"][row["case"]].startswith("429")
+    saved["meta"]["dataset_sha"] = "0" * 12
+    path.write_text(json.dumps(saved))
+    with pytest.raises(SystemExit):
+        rescore.rescore(path)
