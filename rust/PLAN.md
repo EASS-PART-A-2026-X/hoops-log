@@ -182,3 +182,10 @@ known difference.
 `/chat`, `/chat/status` and `/chat/history` in `rust/server`, calling the same AI service as the Python backend;
 `hoops_core::chat` and `messages` for the checks and the error texts. The gate now sends chat traffic too. Results
 and what the work found: `VERIFICATION.md`. Not yet: PostgreSQL, the API docs pages, a run against a real model.
+
+## Phase 5 result (2026-12-11)
+
+`rust/equiv/relational/court_z3.py` and `rust/equiv/run_relational.sh`: Python and Rust court written as binary64 formulas;
+Z3 finds no point where zone or shot type differs (both the app's court box and all f64), with `hypot` shared as an
+uninterpreted function (stated assumption). Encodings checked on 14,773 golden points; three planted mutants found.
+See `VERIFICATION.md`.

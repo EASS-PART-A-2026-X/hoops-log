@@ -200,3 +200,27 @@ Planted bugs: `rust/equiv/run_planted.sh` (each mutant of `court.rs` must make i
 - CrossHair found a float fact on the Python side: at x = 2.999999999999999, `x - 25` rounds to exactly -22.0, so the point counts as on the line (a two). "Strictly beyond the line" holds to float precision, not to the real number.
 - CrossHair is a search, not a proof. Kani is bounded to the input box (0..50 by 0..47) and to what the harness says.
 - Kani on this machine needs `cc` and `gcc` on PATH pointing to the Zig wrapper (`~/.local/bin/zigcc`): no system C compiler.
+
+## Phase 5: Z3 relational check (ladder step 5, 2026-12-11)
+
+Gate: `rust/equiv/run_relational.sh` (about 25 s). Script: `rust/equiv/relational/court_z3.py` (z3-solver 5.5.0, pinned).
+
+Both `court.py` and `court.rs` are written as formulas over IEEE-754 binary64 (Z3's floating-point theory, round to
+nearest even), each following its own source in the source's own style. Z3 is asked: is there a point where the zone
+or the shot type differs?
+
+| Claim | Evidence | Level |
+|---|---|---|
+| For **every** (x, y) in 0..50 by 0..47, and for **every** pair of f64 including NaN and infinities, `zone_of` and `shot_type_of` give the same answer in the Python and the Rust court, **if `hypot` is the same function on both sides** | Z3, query `unsat` for both domains | proved (relative to the hypot assumption and to the encodings) |
+| The two encodings describe the real code | all 14,773 golden points: both encodings, with the real `math.hypot` value plugged in, give the recorded zone and shot type; the corner length computed by Z3 from each source equals `court.CORNER_LENGTH` | evidence (sampled), the review check for the encodings |
+| The query can fail | three planted changes to the Rust encoding (`>` to `>=` on the corner line, `<` to `<=` on the lane width, corner sides swapped) are each found `sat` with a concrete point | planted bugs |
+
+### Limits, said plainly
+- **`hypot` is an uninterpreted function, the same on both sides.** The claim is "the zone logic is the same, given the
+  same hypot". That the Rust `pyfloat::hypot` equals CPython's `math.hypot` bit for bit is NOT shown here; it rests
+  on phase 1 and 2 samples. Z3 cannot reason through the real algorithm (see phase 4).
+- The `unsat` answer comes in under a second because the two encodings are nearly the same formula, and Z3 sees that.
+  The proof is only as good as the encodings: they were written from the sources and checked against 14,773 real
+  answers, not generated from the code. A line the encoder misreads would be missed unless the golden points hit it.
+- Only the court. Names, validators and chart numbers are not encoded (their inputs are strings and JSON, which
+  Z3 handles badly); they stay at the evidence level of phases 1 and 3.
