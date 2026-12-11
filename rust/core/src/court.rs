@@ -108,3 +108,16 @@ pub fn zone_of(x: f64, y: f64) -> Zone {
     }
     Zone::MidRange
 }
+
+#[cfg(test)]
+mod corner_length_tests {
+    use super::corner_length;
+
+    /// The Kani harness `corner_rule` uses the constant 14.1977 instead of this `sqrt`: it must stay
+    /// at or below the real value (so "y <= 14.1977" implies "y <= corner_length()") and close to it.
+    #[test]
+    fn corner_length_constant() {
+        let real = corner_length();
+        assert!(14.1977 <= real && real - 14.1977 < 1e-4, "{real}");
+    }
+}
