@@ -203,7 +203,7 @@ Planted bugs: `rust/equiv/run_planted.sh` (each mutant of `court.rs` must make i
 
 ## Phase 5: Z3 relational check (ladder step 5, 2026-12-11)
 
-Gate: `rust/equiv/run_relational.sh` (runs `setup.sh` first; the checks take about 3 minutes; it is also the last step of `run_gate.sh`). It reads two things outside `rust/`: the reference `backend/app/court.py` (its `Zone` enum and `CORNER_LENGTH`) and the recorded golden points; it changes nothing there. Script: `rust/equiv/relational/court_z3.py` (z3-solver 5.5.0, pinned).
+Gate: `rust/equiv/run_relational.sh` (runs `setup.sh` first; the checks take about 2 minutes; it is also the last step of `run_gate.sh`). It reads two things outside `rust/`: the reference `backend/app/court.py` (its `Zone` enum and `CORNER_LENGTH`) and the recorded golden points; it changes nothing there. Script: `rust/equiv/relational/court_z3.py` (z3-solver 5.5.0, pinned).
 
 Both `court.py` and `court.rs` are written as formulas over IEEE-754 binary64 (Z3's floating-point theory, round to
 nearest even), each following its own source in the source's own style. Z3 is asked: is there a point where the zone
