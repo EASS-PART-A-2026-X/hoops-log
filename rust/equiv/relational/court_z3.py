@@ -16,6 +16,8 @@ and every planted mutant is found (sat).
 """
 
 import csv
+import os
+import re
 import struct
 import sys
 import time
@@ -29,8 +31,11 @@ sys.path.insert(0, str(ROOT / "backend"))
 from app import court as pycourt  # noqa: E402  (only for the golden check and one constant)
 
 F = Float64()
-ZONES = ["left_corner_3", "left_wing_3", "top_3", "right_wing_3", "right_corner_3",
-         "left_elbow", "right_elbow", "mid_range", "paint", "restricted_area"]
+# Built from the real enum, so a zone added to court.py cannot silently drop out of the proof;
+# court.rs must name exactly the same zones (checked here, otherwise the script stops).
+ZONES = [z.value for z in pycourt.Zone]
+_RS_ZONES = re.findall(r'Zone::\w+ => "(\w+)"', (ROOT / "rust/core/src/court.rs").read_text())
+assert sorted(ZONES) == sorted(_RS_ZONES), f"zone lists differ: {sorted(ZONES)} vs {sorted(_RS_ZONES)}"
 Z = {name: z3.IntVal(i) for i, name in enumerate(ZONES)}
 
 
@@ -53,26 +58,33 @@ def sub(a, b):
 # ---------------------------------------------------------------- Python court.py, as written
 def py_corner_length():
     # CORNER_LENGTH = HOOP_Y + sqrt(ARC_RADIUS**2 - CORNER_DISTANCE**2)
-    # `**2` on a float is pow(x, 2); for 23.75 and 22.0 it is exact, and the code's own value is read back
-    # from the module below (checked equal to this formula).
+    # `**2` on a float is pow(x, 2); for 23.75 and 22.0 it is exact (checked: the value is compared with the
+    # module's own CORNER_LENGTH in fidelity()).
     sq = lambda v: fpMul(RNE(), v, v)  # noqa: E731
     return fpAdd(RNE(), HOOP_Y, fpSqrt(RNE(), sub(sq(ARC), sq(CORNER))))
 
 
-def py_is_three(x, y, hyp, cl):
+def rs_corner_length():
+    # HOOP_Y + (ARC_RADIUS * ARC_RADIUS - CORNER_DISTANCE * CORNER_DISTANCE).sqrt()
+    return fpAdd(RNE(), HOOP_Y, fpSqrt(RNE(), sub(fpMul(RNE(), ARC, ARC), fpMul(RNE(), CORNER, CORNER))))
+
+
+PY_CL, RS_CL = py_corner_length(), rs_corner_length()  # built once, shared by every query
+
+
+def py_is_three(x, y, hyp):
     # if y <= CORNER_LENGTH: return abs(x - HOOP_X) > CORNER_DISTANCE
     # return hypot(x - HOOP_X, y - HOOP_Y) > ARC_RADIUS
-    return z3.If(fpLEQ(y, cl), fpGT(fpAbs(sub(x, HOOP_X)), CORNER), fpGT(hyp(sub(x, HOOP_X), sub(y, HOOP_Y)), ARC))
+    return z3.If(fpLEQ(y, PY_CL), fpGT(fpAbs(sub(x, HOOP_X)), CORNER), fpGT(hyp(sub(x, HOOP_X), sub(y, HOOP_Y)), ARC))
 
 
-def py_zone_of(x, y, hyp, cl):
+def py_zone_of(x, y, hyp):
     dx = sub(x, HOOP_X)
     left = fpLT(dx, c(0.0))
-    three = py_is_three(x, y, hyp, cl)
     absdx = fpAbs(dx)
     elbow = z3.And(fpLEQ(LANE, absdx), fpLEQ(absdx, ELBOW_MAX_OFF), fpLEQ(ELBOW_MIN_Y, y), fpLEQ(y, ELBOW_MAX_Y))
-    return z3.If(three,
-        z3.If(fpLEQ(y, cl),
+    return z3.If(py_is_three(x, y, hyp),
+        z3.If(fpLEQ(y, PY_CL),
             z3.If(left, Z["left_corner_3"], Z["right_corner_3"]),
             z3.If(fpLEQ(absdx, TOP_HALF), Z["top_3"], z3.If(left, Z["left_wing_3"], Z["right_wing_3"]))),
         z3.If(fpLEQ(hyp(dx, sub(y, HOOP_Y)), RESTRICTED), Z["restricted_area"],
@@ -80,64 +92,61 @@ def py_zone_of(x, y, hyp, cl):
         z3.If(elbow, z3.If(left, Z["left_elbow"], Z["right_elbow"]), Z["mid_range"]))))
 
 
-def py_shot_is_three(x, y, hyp, cl):
-    return py_is_three(x, y, hyp, cl)  # shot_type_of: THREE if is_three(x, y) else TWO
-
-
 # ---------------------------------------------------------------- Rust court.rs, as written
-def rs_corner_length():
-    # HOOP_Y + (ARC_RADIUS * ARC_RADIUS - CORNER_DISTANCE * CORNER_DISTANCE).sqrt()
-    return fpAdd(RNE(), HOOP_Y, fpSqrt(RNE(), sub(fpMul(RNE(), ARC, ARC), fpMul(RNE(), CORNER, CORNER))))
+MUTANTS = ["corner_ge", "cl_lt", "top_lt", "restricted_lt", "paint_le", "ft_lt", "elbow_x_lt", "elbow_ymax_lt",
+           "corners_swapped"]
 
 
-def rs_contains(lo, hi, v):
+def rs_contains(lo, hi, v, strict_hi=False):
     # RangeInclusive<f64>::contains: lo <= v && v <= hi (partial_cmp based, false for NaN)
-    return z3.And(fpLEQ(lo, v), fpLEQ(v, hi))
+    return z3.And(fpLEQ(lo, v), fpLT(v, hi) if strict_hi else fpLEQ(v, hi))
 
 
 def rs_is_three(x, y, hyp, mut=None):
-    cl = rs_corner_length()
-    corner = fpGT(fpAbs(sub(x, HOOP_X)), CORNER)
-    if mut == "corner_ge":
-        corner = z3.fpGEQ(fpAbs(sub(x, HOOP_X)), CORNER)
+    le = fpLT if mut == "cl_lt" else fpLEQ  # mutant: `y <= corner_length()` becomes `<`
+    corner = (z3.fpGEQ if mut == "corner_ge" else fpGT)(fpAbs(sub(x, HOOP_X)), CORNER)
     arc = fpGT(hyp(sub(x, HOOP_X), sub(y, HOOP_Y)), ARC)
-    return z3.If(fpLEQ(y, cl), corner, arc)
+    return z3.If(le(y, RS_CL), corner, arc)
 
 
 def rs_zone_of(x, y, hyp, mut=None):
-    cl = rs_corner_length()
+    le = fpLT if mut == "cl_lt" else fpLEQ
     dx = sub(x, HOOP_X)
     left = fpLT(dx, c(0.0))
     absdx = fpAbs(dx)
-    paint_x = fpLT(absdx, LANE) if mut != "paint_le" else fpLEQ(absdx, LANE)
-    inner = z3.If(fpLEQ(hyp(dx, sub(y, HOOP_Y)), RESTRICTED), Z["restricted_area"],
-            z3.If(z3.And(paint_x, fpLEQ(y, FT_LINE)), Z["paint"],
-            z3.If(z3.And(rs_contains(LANE, ELBOW_MAX_OFF, absdx), rs_contains(ELBOW_MIN_Y, ELBOW_MAX_Y, y)),
-                  z3.If(left, Z["left_elbow"], Z["right_elbow"]), Z["mid_range"])))
+    paint_x = fpLEQ(absdx, LANE) if mut == "paint_le" else fpLT(absdx, LANE)
+    ft = fpLT(y, FT_LINE) if mut == "ft_lt" else fpLEQ(y, FT_LINE)
+    restricted = (fpLT if mut == "restricted_lt" else fpLEQ)(hyp(dx, sub(y, HOOP_Y)), RESTRICTED)
+    elbow_x = rs_contains(LANE, ELBOW_MAX_OFF, absdx, strict_hi=(mut == "elbow_x_lt"))
+    elbow_y = rs_contains(ELBOW_MIN_Y, ELBOW_MAX_Y, y, strict_hi=(mut == "elbow_ymax_lt"))
+    inner = z3.If(restricted, Z["restricted_area"],
+            z3.If(z3.And(paint_x, ft), Z["paint"],
+            z3.If(z3.And(elbow_x, elbow_y), z3.If(left, Z["left_elbow"], Z["right_elbow"]), Z["mid_range"])))
     corner_zone = z3.If(left, Z["left_corner_3"], Z["right_corner_3"])
     if mut == "corners_swapped":
         corner_zone = z3.If(left, Z["right_corner_3"], Z["left_corner_3"])
-    three_zone = z3.If(fpLEQ(y, cl), corner_zone,
-                 z3.If(fpLEQ(absdx, TOP_HALF), Z["top_3"], z3.If(left, Z["left_wing_3"], Z["right_wing_3"])))
+    top = fpLT(absdx, TOP_HALF) if mut == "top_lt" else fpLEQ(absdx, TOP_HALF)
+    three_zone = z3.If(le(y, RS_CL), corner_zone,
+                 z3.If(top, Z["top_3"], z3.If(left, Z["left_wing_3"], Z["right_wing_3"])))
     return z3.If(rs_is_three(x, y, hyp, mut), three_zone, inner)
-
-
-def rs_shot_is_three(x, y, hyp, mut=None):
-    return rs_is_three(x, y, hyp, mut)
 
 
 # ---------------------------------------------------------------- queries
 def differ(x, y, hyp, mut=None):
-    cl = py_corner_length()
-    return z3.Or(py_zone_of(x, y, hyp, cl) != rs_zone_of(x, y, hyp, mut),
-                 py_shot_is_three(x, y, hyp, cl) != rs_shot_is_three(x, y, hyp, mut))
+    """Zone differs, or the shot type (`shot_type_of` is `THREE if is_three else TWO`) differs. The second
+    part follows from the first on paper; it is kept so that the claim about the shot type is a query too."""
+    return z3.Or(py_zone_of(x, y, hyp) != rs_zone_of(x, y, hyp, mut),
+                 py_is_three(x, y, hyp) != rs_is_three(x, y, hyp, mut))
 
 
-def solve(domain: str, mut=None, timeout_ms=600_000):
+TIMEOUT_MS = int(os.environ.get("Z3_TIMEOUT_MS", "120000"))  # the real queries take under a second
+
+
+def solve(domain: str, mut=None):
     x, y = z3.FP("x", F), z3.FP("y", F)
     s = z3.Solver()
-    s.set("timeout", timeout_ms)
-    if domain == "court":  # the input box of the app: 0..50 by 0..47 (NaN fails the comparisons)
+    s.set("timeout", TIMEOUT_MS)
+    if domain == "court":  # the app's input box, backend/app/models.py CourtX/CourtY (NaN fails the comparisons)
         s.add(fpLEQ(c(0.0), x), fpLEQ(x, c(50.0)), fpLEQ(c(0.0), y), fpLEQ(y, c(47.0)))
     elif domain != "all":
         raise ValueError(domain)
@@ -145,6 +154,8 @@ def solve(domain: str, mut=None, timeout_ms=600_000):
     t = time.time()
     r = s.check()
     m = s.model() if r == z3.sat else None
+    if r == z3.unknown:
+        print(f"   Z3 gave up ({s.reason_unknown()}) after {time.time() - t:.0f}s; raise Z3_TIMEOUT_MS to wait longer")
     return r, m, time.time() - t
 
 
@@ -153,54 +164,95 @@ def as_float(v):
     return struct.unpack(">d", struct.pack(">Q", bits))[0]
 
 
-def fidelity(n_max=None):
-    """Does each encoding reproduce the REAL code? Evaluate with the real hypot value plugged in."""
+def folded(expr, what):
+    """simplify() must reduce a fully concrete term to a constant; if it does not, say so instead of guessing."""
+    r = z3.simplify(expr)
+    if not (z3.is_int_value(r) or z3.is_true(r) or z3.is_false(r)):
+        raise RuntimeError(f"{what}: Z3 did not fold a concrete term to a constant: {r}")
+    return r
+
+
+def golden_rows():
+    with (ROOT / "rust/equiv/reference/court_golden.csv").open() as f:
+        return list(csv.DictReader(f))
+
+
+def concrete(rows, zone_fn, three_fn):
+    """Evaluate one encoding on concrete points, with the REAL math.hypot value plugged in. Returns the rows
+    where it differs from the recorded zone and shot type."""
     import math
 
     def hyp_real(a, b):
         return FPVal(math.hypot(as_float(a), as_float(b)), F)
 
-    cl_py = py_corner_length()
-    assert z3.simplify(cl_py) == z3.simplify(rs_corner_length()) == c(pycourt.CORNER_LENGTH), "corner length differs"
-    rows = list(csv.DictReader((ROOT / "rust/equiv/reference/court_golden.csv").open()))
-    if n_max:
-        rows = rows[:n_max]
-    bad = 0
+    bad = []
     for r in rows:
-        xf, yf = float(r["x"]), float(r["y"])
-        x, y = c(xf), c(yf)
-        want = ZONES.index(r["zone"])
-        got_py = z3.simplify(py_zone_of(x, y, hyp_real, cl_py)).as_long()
-        got_rs = z3.simplify(rs_zone_of(x, y, hyp_real)).as_long()
-        three = z3.is_true(z3.simplify(py_shot_is_three(x, y, hyp_real, cl_py)))
-        if got_py != want or got_rs != want or three != (r["shot_type"] == "3PT"):
-            bad += 1
-            if bad <= 5:
-                print("  MISMATCH", r, got_py, got_rs, three)
-    return len(rows), bad
+        x, y = c(float(r["x"])), c(float(r["y"]))
+        got = folded(zone_fn(x, y, hyp_real), "zone").as_long()
+        three = z3.is_true(folded(three_fn(x, y, hyp_real), "shot type"))
+        if got != ZONES.index(r["zone"]) or three != (r["shot_type"] == "3PT"):
+            bad.append(r)
+    return bad
+
+
+def fidelity():
+    """Do the encodings reproduce the REAL code, and do the golden points reach the boundaries that matter?"""
+    import math
+
+    assert z3.simplify(PY_CL) == z3.simplify(RS_CL) == c(pycourt.CORNER_LENGTH), "corner length differs"
+    rows = golden_rows()
+    bad_py = concrete(rows, py_zone_of, py_is_three)
+    bad_rs = concrete(rows, rs_zone_of, rs_is_three)
+    for r in (bad_py + bad_rs)[:5]:
+        print("  MISMATCH", r)
+    near = lambda f, tol=1e-6: sum(  # noqa: E731
+        1 for r in rows if abs(f(float(r["x"]), float(r["y"]))) <= tol)
+    reach = {
+        "arc (hypot = 23.75, y above the corner line)": near(
+            lambda x, y: math.hypot(x - 25, y - 5.25) - 23.75 if y > pycourt.CORNER_LENGTH else 1),
+        "corner line (|x-25| = 22, y at most the corner length)": near(
+            lambda x, y: abs(x - 25) - 22 if y <= pycourt.CORNER_LENGTH else 1),
+        "restricted circle (hypot = 4)": near(lambda x, y: math.hypot(x - 25, y - 5.25) - 4),
+        "lane edge (|x-25| = 8)": near(lambda x, y: abs(x - 25) - 8),
+        "free-throw line (y = 19)": near(lambda x, y: y - 19),
+        "elbow edge (|x-25| = 14)": near(lambda x, y: abs(x - 25) - 14),
+        "elbow y = 13 or 25": near(lambda x, y: min(abs(y - 13), abs(y - 25))),
+        "corner length (y = 14.1977..)": near(lambda x, y: y - pycourt.CORNER_LENGTH),
+    }
+    return rows, bad_py, bad_rs, reach
 
 
 def main():
     ok = True
     print("== 1. encodings reproduce the real code (golden points, real hypot plugged in)")
-    n, bad = fidelity()
-    print(f"   {n - bad}/{n} golden points: both encodings give the recorded zone and shot type")
-    ok &= bad == 0
+    rows, bad_py, bad_rs, reach = fidelity()
+    print(f"   {len(rows) - len(bad_py)}/{len(rows)} golden points right for the Python encoding, "
+          f"{len(rows) - len(bad_rs)}/{len(rows)} for the Rust encoding")
+    ok &= not bad_py and not bad_rs
+    print("   golden points within 1e-6 of each boundary (each must be above 0, else the check is blind there):")
+    for name, n in reach.items():
+        print(f"     {n:6d}  {name}")
+        ok &= n > 0
     print("== 2. relational queries (hypot shared and uninterpreted): want unsat")
     for dom in ("court", "all"):
         r, _, dt = solve(dom)
         print(f"   domain={dom:5s}: {r} ({dt:.1f}s)")
         ok &= r == z3.unsat
-    print("== 3. planted mutants of the Rust encoding: want sat (the query can fail)")
-    for mut in ("corner_ge", "paint_le", "corners_swapped"):
+    print("== 3. planted mutants of the Rust encoding: Z3 must find each (sat); the golden points should catch it too")
+    for mut in MUTANTS:
         r, m, dt = solve("court", mut)
         if r == z3.sat:
             x = as_float(m.eval(z3.FP("x", F), model_completion=True))
             y = as_float(m.eval(z3.FP("y", F), model_completion=True))
-            print(f"   {mut}: sat, e.g. x={x!r} y={y!r} ({dt:.1f}s)")
+            print(f"   {mut:16s}: sat, e.g. x={x!r} y={y!r} ({dt:.1f}s)")
         else:
-            print(f"   {mut}: {r}  <-- NOT FOUND")
+            print(f"   {mut:16s}: {r}  <-- NOT FOUND")
             ok = False
+        # the same mutant checked against the recorded real answers (a mutant the golden set misses = blind spot)
+        n_bad = len(concrete(rows, lambda x, y, h, mut=mut: rs_zone_of(x, y, h, mut),
+                             lambda x, y, h, mut=mut: rs_is_three(x, y, h, mut)))
+        print(f"   {'':16s}  golden points that disagree with the mutant: {n_bad}")
+        ok &= n_bad > 0
     print("OK" if ok else "FAILED")
     return 0 if ok else 1
 
