@@ -1,6 +1,7 @@
 //! The Hoops Log API in Rust: the same endpoints as the Python backend, built to be compared with it.
 //!
-//! It never touches the real app: it refuses port 8000 and the Python backend's database
+//! By default it cannot touch the real app: it refuses port 8000, a Postgres database that is remote or not named
+//! like a test one, and the Python backend's database
 //! (`.../data/app.db`), and keeps its own data in `./data/rust-app.db` unless told otherwise.
 
 mod ai;
@@ -100,23 +101,22 @@ async fn entry(State(app): State<Arc<app::App>>, ConnectInfo(peer): ConnectInfo<
 }
 
 /// The Postgres address in `url`, or None when it is not one. `postgresql+psycopg://` (the Python backend's
-/// spelling) is accepted too. A database that is not on this machine is refused unless `allow_remote`: this
-/// server is built to be compared with the Python one, and must not reach real data by accident.
-fn postgres_address(url: &str, allow_remote: bool) -> Result<Option<String>, String> {
+/// spelling) is accepted too. This server is built to be compared with the Python one and must not reach real
+/// data by accident, so by default the database must be on this machine (`allow_remote`) and its name must
+/// contain `test` (`allow_any_name`).
+fn postgres_address(url: &str, allow_remote: bool, allow_any_name: bool) -> Result<Option<String>, String> {
     let Some(rest) = ["postgresql+psycopg://", "postgresql://", "postgres://"].iter().find_map(|p| url.strip_prefix(p)) else {
         return Ok(None);
     };
     let address = format!("postgresql://{rest}");
-    let config: postgres::Config = address.parse().map_err(|_| "DATABASE_URL is not a usable postgresql:// address".to_string())?;
-    let local = config.get_hosts().iter().all(|h| match h {
-        postgres::config::Host::Tcp(name) => matches!(name.as_str(), "localhost" | "127.0.0.1" | "::1"),
-        #[cfg(unix)]
-        postgres::config::Host::Unix(_) => true,
-    });
-    // `hostaddr` sends the connection somewhere else than `host` says
-    let local = local && config.get_hostaddrs().iter().all(|a| a.is_loopback());
-    if !local && !allow_remote {
+    let config: postgres::Config = address.parse().map_err(|e| format!("DATABASE_URL is not a usable postgresql:// address: {}", db::causes(&e)))?;
+    if !db::is_local(&config) && !allow_remote {
         return Err("refusing a database that is not on this machine; set ALLOW_REMOTE_DATABASE=1 to use it".into());
+    }
+    // with no name in the address, Postgres takes the user's
+    let name = config.get_dbname().or(config.get_user()).unwrap_or("");
+    if !name.contains("test") && !allow_any_name {
+        return Err(format!("refusing the database '{name}': its name does not contain 'test', so it may hold real data; set ALLOW_ANY_DATABASE=1 to use it"));
     }
     Ok(Some(address))
 }
@@ -154,8 +154,8 @@ fn fail(message: String) -> ! {
 /// Open what `DATABASE_URL` names; also says what to print about it (never the password).
 fn open_database() -> (db::Db, String) {
     let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite:///./data/rust-app.db".into());
-    let allow_remote = std::env::var("ALLOW_REMOTE_DATABASE").is_ok_and(|v| v == "1");
-    if let Some(address) = postgres_address(&url, allow_remote).unwrap_or_else(|e| fail(e)) {
+    let allowed = |name: &str| std::env::var(name).is_ok_and(|v| v == "1");
+    if let Some(address) = postgres_address(&url, allowed("ALLOW_REMOTE_DATABASE"), allowed("ALLOW_ANY_DATABASE")).unwrap_or_else(|e| fail(e)) {
         let conn = db::open_postgres(&address).unwrap_or_else(|e| fail(format!("cannot open the Postgres database: {e}")));
         return (conn, "postgresql".into());
     }
@@ -180,11 +180,20 @@ fn open_database() -> (db::Db, String) {
 }
 
 fn main() {
-    // the port is checked before anything is opened
     let args: Vec<String> = std::env::args().collect();
-    if args.windows(2).any(|w| w[0] == "--port" && w[1].parse::<u16>() == Ok(8000)) {
+    let arg = |name: &str, default: &str| -> String {
+        args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| default.to_string())
+    };
+    let host = arg("--host", "127.0.0.1");
+    let port: u16 = arg("--port", "8030").parse().unwrap_or_else(|_| fail("--port must be a number".into()));
+    if port == 8000 {
         fail("refusing port 8000: that is the Python backend's port (and your real data)".into());
     }
+    // Arguments and port first, the database last: a Postgres client must never be dropped inside the async
+    // runtime (its own runtime then panics), so nothing that can fail may come after it.
+    let addr: SocketAddr = format!("{host}:{port}").parse().unwrap_or_else(|_| fail(format!("--host '{host}' is not an IP address")));
+    let listener = std::net::TcpListener::bind(addr).unwrap_or_else(|e| fail(format!("cannot listen on {addr}: {e}")));
+    listener.set_nonblocking(true).unwrap_or_else(|e| fail(format!("cannot listen on {addr}: {e}")));
     let (conn, shown) = open_database();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -192,16 +201,10 @@ fn main() {
         .max_blocking_threads(MAX_REQUEST_THREADS)
         .build()
         .expect("can start the runtime")
-        .block_on(run(conn, shown));
+        .block_on(run(conn, shown, listener));
 }
 
-async fn run(conn: db::Db, shown: String) {
-    let args: Vec<String> = std::env::args().collect();
-    let arg = |name: &str, default: &str| -> String {
-        args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| default.to_string())
-    };
-    let host = arg("--host", "127.0.0.1");
-    let port: u16 = arg("--port", "8030").parse().expect("--port must be a number");
+async fn run(conn: db::Db, shown: String, listener: std::net::TcpListener) {
     let origins = std::env::var("FRONTEND_ORIGINS")
         .unwrap_or_else(|_| "http://localhost:5173,http://127.0.0.1:5173".into())
         .split(',')
@@ -211,8 +214,8 @@ async fn run(conn: db::Db, shown: String) {
     let config = app::Config { origins, client_ip_header: std::env::var("CLIENT_IP_HEADER").unwrap_or_default() };
     let app = Arc::new(app::App::new(conn, config));
     let router = Router::new().fallback(entry).with_state(app);
-    let addr: SocketAddr = format!("{host}:{port}").parse().expect("valid --host and --port");
-    let listener = tokio::net::TcpListener::bind(addr).await.expect("can bind the port");
+    let listener = tokio::net::TcpListener::from_std(listener).expect("the socket is ready for the runtime");
+    let addr = listener.local_addr().expect("a bound socket has an address");
     println!("hoops-server listening on http://{addr} (database: {shown})");
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
 }
@@ -261,13 +264,19 @@ mod tests {
 
     #[test]
     fn postgres_addresses() {
-        for local in ["postgresql://u:p@127.0.0.1:5432/x", "postgres://u@localhost/x", "postgresql+psycopg://u@[::1]/x"] {
-            assert!(postgres_address(local, false).unwrap().unwrap().starts_with("postgresql://"), "{local}");
+        for local in ["postgresql://u:p@127.0.0.1:5432/x_test", "postgres://u@localhost/test", "postgresql+psycopg://u@[::1]/x_test", "postgresql://test@localhost"] {
+            assert!(postgres_address(local, false, false).unwrap().unwrap().starts_with("postgresql://"), "{local}");
         }
-        for remote in ["postgresql://u:p@db.example.com/x", "postgresql://u@localhost,db.example.com/x", "postgresql://u@localhost/x?hostaddr=10.0.0.1"] {
-            assert!(postgres_address(remote, false).is_err(), "{remote} must be refused");
-            assert!(postgres_address(remote, true).unwrap().is_some(), "{remote}");
+        for remote in ["postgresql://u:p@db.example.com/x_test", "postgresql://u@localhost,db.example.com/x_test", "postgresql://u@localhost/x_test?hostaddr=10.0.0.1"] {
+            assert!(postgres_address(remote, false, true).is_err(), "{remote} must be refused");
+            assert!(postgres_address(remote, true, false).unwrap().is_some(), "{remote}");
         }
-        assert_eq!(postgres_address("sqlite:///x.db", false), Ok(None));
+        // a database on this machine that does not look like a throwaway one
+        for real in ["postgresql://u@localhost/hoops", "postgresql://postgres@127.0.0.1"] {
+            assert!(postgres_address(real, true, false).is_err(), "{real} must be refused");
+            assert!(postgres_address(real, false, true).unwrap().is_some(), "{real}");
+        }
+        assert!(postgres_address("postgresql://u@localhost/x_test?sslmode=verify-full", false, false).unwrap_err().contains("sslmode"));
+        assert_eq!(postgres_address("sqlite:///x.db", false, false), Ok(None));
     }
 }

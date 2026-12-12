@@ -12,12 +12,14 @@ target/debug/hoops_server --port 8031  # by hand: DATABASE_URL=sqlite:///some/fi
 Settings (the same names as the Python backend where there is one): `DATABASE_URL` (SQLite: `sqlite:///relative.db`
 or `sqlite:////absolute.db`; `sqlite://` is in memory; any file named `app.db` is refused. PostgreSQL: `postgresql://`,
 `postgres://` or `postgresql+psycopg://`; a database that is not on this machine is refused unless
-`ALLOW_REMOTE_DATABASE=1`), `FRONTEND_ORIGINS`, `CLIENT_IP_HEADER`, `LOGIN_ATTEMPTS`, `LOGIN_FAILURES`,
+`ALLOW_REMOTE_DATABASE=1`, and one whose name does not contain `test` unless `ALLOW_ANY_DATABASE=1`), `FRONTEND_ORIGINS`, `CLIENT_IP_HEADER`, `LOGIN_ATTEMPTS`, `LOGIN_FAILURES`,
 `REGISTER_ATTEMPTS`, `AI_SERVICE_URL` (default `http://localhost:8001`), `AI_SERVICE_TOKEN`, `AI_RATE_LIMIT`
 (chat requests a minute, default 10). Flags: `--host` (default 127.0.0.1), `--port` (default 8030).
 
-**It cannot touch the real app.** It refuses port 8000, and it refuses the Python backend's database file (any
-`.../data/app.db`); its own default file is `./data/rust-app.db`. The equivalence scripts only ever start it on a
+**By default it cannot touch the real app.** It refuses port 8000 and the Python backend's database file (any
+`.../data/app.db`; its own default file is `./data/rust-app.db`). It refuses a Postgres database that is not on this
+machine or whose name lacks `test`; the two `ALLOW_...` settings above switch that off on purpose. (A tunnel to a
+remote database named like a test one would get through.) The equivalence scripts only ever start it on a
 temporary database.
 
 ## What it does
@@ -34,7 +36,7 @@ format are copied from the Python backend and checked against it (see `../VERIFI
 | Area | Difference |
 |---|---|
 | AI service calls | No redirects are followed, as in Python. The status check has 3 s in all (Python: 3 s for each step of the call). "Never connected" (503 rather than 502) is told from the kind of error, and a failed name lookup from the standard library's message. A failed TLS handshake (bad certificate, not a TLS server) is 503 too, but a connection reset in the middle of the handshake is 502 here and 503 in Python. |
-| Database | SQLite or PostgreSQL. On PostgreSQL the tables are the ones SQLModel creates, so both servers can use one database. One connection behind a lock (Python keeps a pool). TLS follows the address's `sslmode` (`disable`, `prefer`, `require`), the certificate is always checked against the public roots when TLS is used; `verify-ca`/`verify-full` are not accepted. A hosted database (Neon) has not been tried. |
+| Database | SQLite or PostgreSQL. On PostgreSQL the tables are the ones SQLModel creates, so both servers can use one database. One connection behind a lock (Python keeps a pool), checked before use (5 s) and reopened (15 s at most); while the database is down, waiting requests try one after another. On this machine TLS follows the address's `sslmode` (`disable`, `prefer`, `require`); any other database is always reached with TLS. The certificate is checked against the public roots whenever TLS is used; `verify-ca`/`verify-full` are not accepted. A hosted database (Neon) has not been tried. |
 | 422 answers | `type`, `loc` and `msg` of each error are copied and compared; `ctx` is left out and the echoed `input` is not compared. |
 | API docs | `/docs`, `/redoc` and `/openapi.json` are not served (404). |
 | Email addresses | A subset of `pydantic.EmailStr`: ASCII and letter-script addresses, the length and label rules, the special-use names, the refusal reasons. Not copied: IDNA (`xn--` names stay as typed instead of becoming letters, and a broken one is accepted), the Unicode names of unusual characters in a reason (`U+XXXX` instead), the separate texts for a bad bracketed IP address. |

@@ -3,7 +3,9 @@
 //! schema is the one SQLModel creates for the backend (compared by `rust/equiv/run_postgres_gate.sh`).
 
 use std::fmt;
+use std::time::Duration;
 
+use postgres::config::SslMode;
 use postgres::error::SqlState;
 use rusqlite::{Connection, OptionalExtension, params};
 use tokio_postgres_rustls::MakeRustlsConnect;
@@ -37,17 +39,27 @@ pub enum Db {
 pub enum DbError {
     Sqlite(rusqlite::Error),
     Postgres(postgres::Error),
+    /// Connecting took too long as a whole (the driver's own timeout covers only the TCP connect).
+    Unreachable,
+}
+
+/// An error with every cause behind it: the Postgres driver's own text is only "error connecting to server".
+pub fn causes(e: &dyn std::error::Error) -> String {
+    let mut text = e.to_string();
+    let mut cause = e.source();
+    while let Some(c) = cause {
+        text = format!("{text}: {c}");
+        cause = c.source();
+    }
+    text
 }
 
 impl fmt::Display for DbError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             DbError::Sqlite(e) => write!(f, "{e}"),
-            // the server's own message is in the source, not in the driver's "db error"
-            DbError::Postgres(e) => match e.as_db_error() {
-                Some(db) => write!(f, "{db}"),
-                None => write!(f, "{e}"),
-            },
+            DbError::Postgres(e) => f.write_str(&causes(e)),
+            DbError::Unreachable => write!(f, "the database did not answer within {} seconds", CONNECT_LIMIT.as_secs()),
         }
     }
 }
@@ -137,19 +149,49 @@ const POSTGRES_SCHEMA: &str = "
         created_at TIMESTAMPTZ NOT NULL);
     CREATE INDEX IF NOT EXISTS ix_chatline_player_key ON chatline (player_key);";
 
-fn connect(url: &str) -> Result<postgres::Client> {
+/// The longest one connection attempt may take, handshake and login included.
+const CONNECT_LIMIT: Duration = Duration::from_secs(15);
+/// The longest the check before a query waits for an answer.
+const PING_LIMIT: Duration = Duration::from_secs(5);
+
+/// Is every address the configuration can connect to on this machine?
+pub fn is_local(config: &postgres::Config) -> bool {
+    let hosts = config.get_hosts().iter().all(|h| match h {
+        postgres::config::Host::Tcp(name) => matches!(name.as_str(), "localhost" | "127.0.0.1" | "::1"),
+        #[cfg(unix)]
+        postgres::config::Host::Unix(_) => true,
+    });
+    // `hostaddr` sends the connection somewhere else than `host` says
+    hosts && config.get_hostaddrs().iter().all(|a| a.is_loopback())
+}
+
+fn configuration(url: &str) -> Result<postgres::Config> {
     let mut config: postgres::Config = url.parse()?;
-    if config.get_connect_timeout().is_none() {
-        // a sleeping database needs a moment to wake; a dead one must fail in seconds
-        config.connect_timeout(std::time::Duration::from_secs(15));
+    if !is_local(&config) {
+        // never in plain text across a network, whatever the address says (the default, `prefer`, would)
+        config.ssl_mode(SslMode::Require);
     }
+    // a connection dropped without a word must be noticed in seconds, not after the system's own long wait
+    config.connect_timeout(CONNECT_LIMIT);
+    config.tcp_user_timeout(Duration::from_secs(30));
+    config.keepalives_idle(Duration::from_secs(30));
+    Ok(config)
+}
+
+fn connect(url: &str) -> Result<postgres::Client> {
+    let config = configuration(url)?;
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     let tls = rustls::ClientConfig::builder_with_provider(rustls::crypto::aws_lc_rs::default_provider().into())
         .with_safe_default_protocol_versions()
         .expect("the provider supports the default TLS versions")
         .with_root_certificates(roots)
         .with_no_client_auth();
-    Ok(config.connect(MakeRustlsConnect::new(tls))?)
+    // on its own thread, so that a server that accepts the connection and then says nothing cannot hold us
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = send.send(config.connect(MakeRustlsConnect::new(tls)));
+    });
+    Ok(receive.recv_timeout(CONNECT_LIMIT).map_err(|_| DbError::Unreachable)??)
 }
 
 /// Open a Postgres database and make the tables that are missing. Call it outside an async context.
@@ -164,7 +206,7 @@ impl Db {
     /// it (the Python backend does the same with `pool_pre_ping`). SQLite needs nothing.
     pub fn ready(&mut self) -> Result<()> {
         if let Db::Postgres(client, url) = self {
-            if client.is_closed() || client.simple_query("").is_err() {
+            if client.is_closed() || client.is_valid(PING_LIMIT).is_err() {
                 **client = connect(url)?;
             }
         }
@@ -212,14 +254,24 @@ pub fn insert_user(db: &mut Db, email: &str, username: &str, key: &str, hash: &s
         ) {
             Ok(_) => Ok(c.last_insert_rowid()),
             Err(rusqlite::Error::SqliteFailure(e, _)) if e.code == rusqlite::ErrorCode::ConstraintViolation => Err(true),
-            Err(_) => Err(false),
+            Err(e) => {
+                eprintln!("database error: {e}");
+                Err(false)
+            }
         },
         Db::Postgres(c, _) => match c.query_one(
             "INSERT INTO account (email, username, username_key, password_hash, created_at) VALUES ($1, $2, $3, $4, $5::text::timestamptz) RETURNING id",
             &[&email, &username, &key, &hash, &now],
         ) {
-            Ok(row) => row.try_get::<_, i32>(0).map(i64::from).map_err(|_| false),
-            Err(e) => Err(e.code() == Some(&SqlState::UNIQUE_VIOLATION)),
+            Ok(row) => row.try_get::<_, i32>(0).map(i64::from).map_err(|e| {
+                eprintln!("database error: {}", causes(&e));
+                false
+            }),
+            Err(e) if e.code() == Some(&SqlState::UNIQUE_VIOLATION) => Err(true),
+            Err(e) => {
+                eprintln!("database error: {}", causes(&e));
+                Err(false)
+            }
         },
     }
 }
@@ -436,6 +488,21 @@ pub fn remember(db: &mut Db, key: &str, lines: &[(&str, &str)], now: &str) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_database_elsewhere_is_only_reached_with_tls() {
+        for weak in ["", "?sslmode=disable", "?sslmode=prefer"] {
+            let remote = configuration(&format!("postgresql://u@db.example.com/x{weak}")).unwrap();
+            assert_eq!(remote.get_ssl_mode(), SslMode::Require, "{weak}");
+        }
+        assert_eq!(configuration("postgresql://u@localhost/x?sslmode=disable").unwrap().get_ssl_mode(), SslMode::Disable);
+    }
+
+    #[test]
+    fn errors_name_their_cause() {
+        let e = connect("postgresql://u@127.0.0.1:1/x").err().unwrap().to_string();
+        assert!(e.starts_with("error connecting to server: "), "{e}");
+    }
 
     #[test]
     fn both_lines_of_a_chat_are_saved_or_neither() {

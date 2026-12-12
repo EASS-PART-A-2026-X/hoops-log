@@ -1,6 +1,6 @@
 # Rust port with cross-language equivalence checks: plan
 
-Status: phases 0, 1 and 2 done, phase 3 done, PostgreSQL included (server for health, accounts, shots, chart, demo, then chat and its history), (results at the end of this file and in VERIFICATION.md); phases 4-8 not started. Nothing outside `rust/` changes. The Python backend, AI service and
+Status: phases 0 to 5 done, PostgreSQL included (results at the end of this file and in VERIFICATION.md); phases 6-8 not started. Nothing outside `rust/` changes. The Python backend, AI service and
 TypeScript frontend stay as they are and stay the **reference**.
 
 ## Question
