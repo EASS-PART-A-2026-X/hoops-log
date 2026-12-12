@@ -9,10 +9,13 @@ replayable and does not depend on the answers. Both servers see exactly the same
 answers are compared step by step (status, content type, Retry-After, body with the volatile
 fields masked). The first difference is saved to findings/ with both answers.
 
-Never uses port 8000 or a real database: spawned servers use throwaway databases on ports 8021/8022.
+Never uses port 8000 or a real database: spawned servers use throwaway databases (a new SQLite file, or for
+--spawn-python-vs-rust the local test databases named in SEQFUZZ_PYTHON_DB and SEQFUZZ_RUST_DB) on ports 8021/8022.
 """
 
 import argparse
+import re
+from urllib.parse import urlsplit
 import json
 import os
 import random
@@ -232,11 +235,24 @@ def spawn_fake_ai():
     raise SystemExit("the fake AI service did not start")
 
 
+USE_ENV_DATABASES = False  # only for Python against Rust: two Python servers must not share one database
+
+
+def env_database(name):
+    """A Postgres address from the environment for a spawned server: only a local throwaway database."""
+    url = os.environ.get(name) if USE_ENV_DATABASES else None
+    if url:
+        parts = urlsplit(url)
+        if parts.scheme != "postgresql" or parts.hostname not in ("localhost", "127.0.0.1") or "test" not in re.split(r"[^a-z0-9]+", parts.path.lower()) or parts.query:
+            raise SystemExit(f"{name} must be a postgresql:// database on this machine with 'test' as a word of its name")
+    return url
+
+
 def spawn(port, mutant):
     if not port_is_free(port):
         raise SystemExit(f"port {port} is already in use (an old fuzz server?): stop it first")
     tmp = tempfile.mkdtemp(prefix=f"seqfuzz-{port}-")
-    env = {**os.environ, "DATABASE_URL": f"sqlite:///{tmp}/fuzz.db", "LOGIN_ATTEMPTS": "1000000",
+    env = {**os.environ, "DATABASE_URL": env_database("SEQFUZZ_PYTHON_DB") or f"sqlite:///{tmp}/fuzz.db", "LOGIN_ATTEMPTS": "1000000",
            "LOGIN_FAILURES": "1000000", "REGISTER_ATTEMPTS": "1000000", "PYTHONPATH": f"{HERE}:{BACKEND}", **(CHAT_ENV if WITH_CHAT else {})}
     target = "seqfuzz_mutants:app" if mutant else "app.main:app"
     if mutant:
@@ -273,7 +289,7 @@ def spawn_rust(port):
     if not port_is_free(port):
         raise SystemExit(f"port {port} is already in use (an old fuzz server?): stop it first")
     tmp = tempfile.mkdtemp(prefix=f"seqfuzz-rust-{port}-")
-    env = {**os.environ, "DATABASE_URL": f"sqlite:///{tmp}/fuzz.db", "LOGIN_ATTEMPTS": "1000000",
+    env = {**os.environ, "DATABASE_URL": env_database("SEQFUZZ_RUST_DB") or f"sqlite:///{tmp}/fuzz.db", "LOGIN_ATTEMPTS": "1000000",
            "LOGIN_FAILURES": "1000000", "REGISTER_ATTEMPTS": "1000000", **(CHAT_ENV if WITH_CHAT else {})}
     log_path = Path(tmp) / "server.log"
     with log_path.open("wb") as log:
@@ -306,6 +322,8 @@ def main() -> int:
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--findings", default=str(HERE / "fuzz" / "work" / "seqfuzz"))
     args = ap.parse_args()
+    global USE_ENV_DATABASES
+    USE_ENV_DATABASES = args.spawn_python_vs_rust
 
     if args.mutant and not args.spawn_python_pair:
         raise SystemExit("--mutant only applies to the server that --spawn-python-pair starts")

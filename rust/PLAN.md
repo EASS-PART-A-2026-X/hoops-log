@@ -1,6 +1,6 @@
 # Rust port with cross-language equivalence checks: plan
 
-Status: phases 0, 1 and 2 done, phase 3 done except PostgreSQL (server for health, accounts, shots, chart, demo, then chat and its history), (results at the end of this file and in VERIFICATION.md); phases 4-8 not started. Nothing outside `rust/` changes. The Python backend, AI service and
+Status: phases 0 to 5 done, PostgreSQL included (results at the end of this file and in VERIFICATION.md); phases 6-8 not started. Nothing outside `rust/` changes. The Python backend, AI service and
 TypeScript frontend stay as they are and stay the **reference**.
 
 ## Question
@@ -190,3 +190,8 @@ Z3 finds no point where zone or shot type differs (the box the API accepts, 0..5
 shared as an uninterpreted function (stated assumption: Rust's hypot equals CPython's is only sampled, phases 1-2).
 Encodings checked on 14,773 golden points (which reach every boundary); nine planted mutants found. Last step of `run_gate.sh`.
 See `VERIFICATION.md`.
+
+## Phase 3 result, PostgreSQL slice (2026-12-12)
+
+`rust/server/src/db.rs` speaks SQLite or PostgreSQL. Gate: `rust/equiv/run_postgres_gate.sh` (Docker). Results in
+`VERIFICATION.md`. Not yet: a hosted database over TLS (Neon), the API docs pages.
