@@ -236,7 +236,7 @@ def spawn(port, mutant):
     if not port_is_free(port):
         raise SystemExit(f"port {port} is already in use (an old fuzz server?): stop it first")
     tmp = tempfile.mkdtemp(prefix=f"seqfuzz-{port}-")
-    env = {**os.environ, "DATABASE_URL": f"sqlite:///{tmp}/fuzz.db", "LOGIN_ATTEMPTS": "1000000",
+    env = {**os.environ, "DATABASE_URL": os.environ.get("SEQFUZZ_PYTHON_DB") or f"sqlite:///{tmp}/fuzz.db", "LOGIN_ATTEMPTS": "1000000",
            "LOGIN_FAILURES": "1000000", "REGISTER_ATTEMPTS": "1000000", "PYTHONPATH": f"{HERE}:{BACKEND}", **(CHAT_ENV if WITH_CHAT else {})}
     target = "seqfuzz_mutants:app" if mutant else "app.main:app"
     if mutant:
@@ -273,7 +273,7 @@ def spawn_rust(port):
     if not port_is_free(port):
         raise SystemExit(f"port {port} is already in use (an old fuzz server?): stop it first")
     tmp = tempfile.mkdtemp(prefix=f"seqfuzz-rust-{port}-")
-    env = {**os.environ, "DATABASE_URL": f"sqlite:///{tmp}/fuzz.db", "LOGIN_ATTEMPTS": "1000000",
+    env = {**os.environ, "DATABASE_URL": os.environ.get("SEQFUZZ_RUST_DB") or f"sqlite:///{tmp}/fuzz.db", "LOGIN_ATTEMPTS": "1000000",
            "LOGIN_FAILURES": "1000000", "REGISTER_ATTEMPTS": "1000000", **(CHAT_ENV if WITH_CHAT else {})}
     log_path = Path(tmp) / "server.log"
     with log_path.open("wb") as log:

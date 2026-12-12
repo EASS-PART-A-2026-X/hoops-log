@@ -99,6 +99,28 @@ async fn entry(State(app): State<Arc<app::App>>, ConnectInfo(peer): ConnectInfo<
     builder.body(Body::from(resp.body)).unwrap()
 }
 
+/// The Postgres address in `url`, or None when it is not one. `postgresql+psycopg://` (the Python backend's
+/// spelling) is accepted too. A database that is not on this machine is refused unless `allow_remote`: this
+/// server is built to be compared with the Python one, and must not reach real data by accident.
+fn postgres_address(url: &str, allow_remote: bool) -> Result<Option<String>, String> {
+    let Some(rest) = ["postgresql+psycopg://", "postgresql://", "postgres://"].iter().find_map(|p| url.strip_prefix(p)) else {
+        return Ok(None);
+    };
+    let address = format!("postgresql://{rest}");
+    let config: postgres::Config = address.parse().map_err(|_| "DATABASE_URL is not a usable postgresql:// address".to_string())?;
+    let local = config.get_hosts().iter().all(|h| match h {
+        postgres::config::Host::Tcp(name) => matches!(name.as_str(), "localhost" | "127.0.0.1" | "::1"),
+        #[cfg(unix)]
+        postgres::config::Host::Unix(_) => true,
+    });
+    // `hostaddr` sends the connection somewhere else than `host` says
+    let local = local && config.get_hostaddrs().iter().all(|a| a.is_loopback());
+    if !local && !allow_remote {
+        return Err("refusing a database that is not on this machine; set ALLOW_REMOTE_DATABASE=1 to use it".into());
+    }
+    Ok(Some(address))
+}
+
 /// The file a `DATABASE_URL` names, or ":memory:". Written like SQLAlchemy's SQLite addresses:
 /// `sqlite://` and `sqlite:///` are in memory, `sqlite:///dir/x.db` is a relative file, `sqlite:////abs/x.db` an
 /// absolute one. Refuses any file named `app.db`: that is the Python backend's own database name, and this
@@ -106,7 +128,7 @@ async fn entry(State(app): State<Arc<app::App>>, ConnectInfo(peer): ConnectInfo<
 fn database_path(url: &str) -> Result<String, String> {
     let rest = url
         .strip_prefix("sqlite://")
-        .ok_or("DATABASE_URL must start with sqlite:// (the Rust server supports SQLite only for now)")?;
+        .ok_or("DATABASE_URL must start with sqlite:// or postgresql://")?;
     let path = rest.strip_prefix('/').unwrap_or(rest);
     if path.is_empty() || path == ":memory:" {
         return Ok(":memory:".into());
@@ -124,28 +146,19 @@ fn database_path(url: &str) -> Result<String, String> {
 const THREAD_STACK: usize = 64 << 20;
 const MAX_REQUEST_THREADS: usize = 64;
 
-fn main() {
-    tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .thread_stack_size(THREAD_STACK)
-        .max_blocking_threads(MAX_REQUEST_THREADS)
-        .build()
-        .expect("can start the runtime")
-        .block_on(run());
+fn fail(message: String) -> ! {
+    eprintln!("{message}");
+    std::process::exit(2);
 }
 
-async fn run() {
-    let args: Vec<String> = std::env::args().collect();
-    let arg = |name: &str, default: &str| -> String {
-        args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| default.to_string())
-    };
-    let host = arg("--host", "127.0.0.1");
-    let port: u16 = arg("--port", "8030").parse().expect("--port must be a number");
-    if port == 8000 {
-        eprintln!("refusing port 8000: that is the Python backend's port (and your real data)");
-        std::process::exit(2);
-    }
+/// Open what `DATABASE_URL` names; also says what to print about it (never the password).
+fn open_database() -> (db::Db, String) {
     let url = std::env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite:///./data/rust-app.db".into());
+    let allow_remote = std::env::var("ALLOW_REMOTE_DATABASE").is_ok_and(|v| v == "1");
+    if let Some(address) = postgres_address(&url, allow_remote).unwrap_or_else(|e| fail(e)) {
+        let conn = db::open_postgres(&address).unwrap_or_else(|e| fail(format!("cannot open the Postgres database: {e}")));
+        return (conn, "postgresql".into());
+    }
     let path = database_path(&url).unwrap_or_else(|e| {
         eprintln!("{e}");
         std::process::exit(2);
@@ -163,6 +176,32 @@ async fn run() {
         }
     }
     let conn = db::open(&path).expect("can open the database");
+    (conn, path)
+}
+
+fn main() {
+    // the port is checked before anything is opened
+    let args: Vec<String> = std::env::args().collect();
+    if args.windows(2).any(|w| w[0] == "--port" && w[1].parse::<u16>() == Ok(8000)) {
+        fail("refusing port 8000: that is the Python backend's port (and your real data)".into());
+    }
+    let (conn, shown) = open_database();
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_stack_size(THREAD_STACK)
+        .max_blocking_threads(MAX_REQUEST_THREADS)
+        .build()
+        .expect("can start the runtime")
+        .block_on(run(conn, shown));
+}
+
+async fn run(conn: db::Db, shown: String) {
+    let args: Vec<String> = std::env::args().collect();
+    let arg = |name: &str, default: &str| -> String {
+        args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).cloned().unwrap_or_else(|| default.to_string())
+    };
+    let host = arg("--host", "127.0.0.1");
+    let port: u16 = arg("--port", "8030").parse().expect("--port must be a number");
     let origins = std::env::var("FRONTEND_ORIGINS")
         .unwrap_or_else(|_| "http://localhost:5173,http://127.0.0.1:5173".into())
         .split(',')
@@ -174,7 +213,7 @@ async fn run() {
     let router = Router::new().fallback(entry).with_state(app);
     let addr: SocketAddr = format!("{host}:{port}").parse().expect("valid --host and --port");
     let listener = tokio::net::TcpListener::bind(addr).await.expect("can bind the port");
-    println!("hoops-server listening on http://{addr} (database: {path})");
+    println!("hoops-server listening on http://{addr} (database: {shown})");
     axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap();
 }
 
@@ -218,5 +257,17 @@ mod tests {
         }
         assert!(database_path("postgresql://x/y").is_err());
         assert!(database_path("sqlite:///my-app.db").is_ok());
+    }
+
+    #[test]
+    fn postgres_addresses() {
+        for local in ["postgresql://u:p@127.0.0.1:5432/x", "postgres://u@localhost/x", "postgresql+psycopg://u@[::1]/x"] {
+            assert!(postgres_address(local, false).unwrap().unwrap().starts_with("postgresql://"), "{local}");
+        }
+        for remote in ["postgresql://u:p@db.example.com/x", "postgresql://u@localhost,db.example.com/x", "postgresql://u@localhost/x?hostaddr=10.0.0.1"] {
+            assert!(postgres_address(remote, false).is_err(), "{remote} must be refused");
+            assert!(postgres_address(remote, true).unwrap().is_some(), "{remote}");
+        }
+        assert_eq!(postgres_address("sqlite:///x.db", false), Ok(None));
     }
 }

@@ -8,9 +8,8 @@ use chrono::{Duration, SecondsFormat, Utc};
 use hoops_core::pyjson::{self, Value};
 use hoops_core::validate;
 use hoops_core::{chat, court, names, text as coretext};
-use rusqlite::Connection;
 
-use crate::db::{self, ShotRow, User};
+use crate::db::{self, Db, ShotRow, User};
 use crate::errors::*;
 use crate::models::{self, Obj};
 use crate::out::{J, echo, obj, s};
@@ -29,7 +28,7 @@ pub struct Limiters {
 }
 
 pub struct App {
-    pub conn: Mutex<Connection>,
+    pub conn: Mutex<Db>,
     pub ai_limiter: Mutex<ai::ChatLimiter>,
     pub ai_status: Mutex<ai::TimedValue>,
     /// Each "Start over" leaves a new number for the account; a chat saves only if the number is still the one
@@ -42,7 +41,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(conn: Connection, config: Config) -> App {
+    pub fn new(conn: Db, config: Config) -> App {
         let limits = Limiters {
             login_attempts: RateLimiter::new(security::env_int("LOGIN_ATTEMPTS", 30), 300.0),
             login_failures: RateLimiter::new(security::env_int("LOGIN_FAILURES", 8), 300.0),
@@ -306,13 +305,20 @@ fn authenticate(app: &App, req: &Req) -> R<(User, i64)> {
     if scheme.to_lowercase() != "bearer" || token.is_empty() {
         return Err(unauthorized());
     }
-    let conn = locked(&app.conn);
-    let (token_id, user_id) = db::find_login(&conn, &security::token_hash(token), &now_iso()).map_err(internal)?.ok_or_else(unauthorized)?;
-    let user = db::user_by_id(&conn, user_id).map_err(internal)?.ok_or_else(unauthorized)?;
+    let mut conn = database(app)?;
+    let (token_id, user_id) = db::find_login(&mut conn, &security::token_hash(token), &now_iso()).map_err(internal)?.ok_or_else(unauthorized)?;
+    let user = db::user_by_id(&mut conn, user_id).map_err(internal)?.ok_or_else(unauthorized)?;
     Ok((user, token_id))
 }
 
-fn internal(e: rusqlite::Error) -> Resp {
+/// The database, locked, with its connection checked (see `Db::ready`).
+fn database(app: &App) -> R<MutexGuard<'_, Db>> {
+    let mut db = locked(&app.conn);
+    db.ready().map_err(internal)?;
+    Ok(db)
+}
+
+fn internal(e: db::DbError) -> Resp {
     eprintln!("database error: {e}");
     Resp { status: 500, headers: vec![], content_type: Some("text/plain; charset=utf-8"), body: b"Internal Server Error".to_vec() }
 }
@@ -339,8 +345,8 @@ fn token_response(app: &App, user: &User) -> R<Resp> {
     let expires_dt = now + Duration::days(db::TOKEN_LIFETIME_DAYS);
     let expires = expires_dt.to_rfc3339_opts(SecondsFormat::Micros, true);
     {
-        let conn = locked(&app.conn);
-        db::insert_token(&conn, user.id, &security::token_hash(&raw), &created, &expires).map_err(internal)?;
+        let mut conn = database(app)?;
+        db::insert_token(&mut conn, user.id, &security::token_hash(&raw), &created, &expires).map_err(internal)?;
     }
     let shown = expires_dt.to_rfc3339_opts(if expires_dt.timestamp_subsec_micros() == 0 { SecondsFormat::Secs } else { SecondsFormat::Micros }, true);
     Ok(Resp::json(201, &obj([("token", s(raw)), ("token_type", s("bearer")), ("expires_at", s(shown)), ("user", user_public(user))])))
@@ -362,17 +368,17 @@ fn register(app: &App, req: &Req) -> R<Resp> {
     let key = models::text(&names::username_key(&units(&reg.username)));
     let hash = security::hash_password(&reg.password);
     let user = {
-        let conn = locked(&app.conn);
-        if db::user_by_email(&conn, &reg.email).map_err(internal)?.is_some() {
+        let mut conn = database(app)?;
+        if db::user_by_email(&mut conn, &reg.email).map_err(internal)?.is_some() {
             return Err(conflict("email"));
         }
-        if db::user_by_key(&conn, &key).map_err(internal)?.is_some() {
+        if db::user_by_key(&mut conn, &key).map_err(internal)?.is_some() {
             return Err(conflict("username"));
         }
-        match db::insert_user(&conn, &reg.email, &reg.username, &key, &hash, &now_iso()) {
+        match db::insert_user(&mut conn, &reg.email, &reg.username, &key, &hash, &now_iso()) {
             Ok(id) => User { id, email: reg.email.clone(), username: reg.username.clone(), password_hash: hash },
             Err(true) => {
-                return Err(if db::user_by_email(&conn, &reg.email).map_err(internal)?.is_some() { conflict("email") } else { conflict("username") });
+                return Err(if db::user_by_email(&mut conn, &reg.email).map_err(internal)?.is_some() { conflict("email") } else { conflict("username") });
             }
             Err(false) => return Err(detail(500, "Internal Server Error")),
         }
@@ -392,8 +398,8 @@ fn login(app: &App, req: &Req) -> R<Resp> {
     let name = models::text(&names::casefold(coretext::py_strip(&units(&b.login))));
     let key = models::text(&names::username_key(&units(&name)));
     let user = {
-        let conn = locked(&app.conn);
-        if name.contains('@') { db::user_by_email(&conn, &name) } else { db::user_by_key(&conn, &key) }.map_err(internal)?
+        let mut conn = database(app)?;
+        if name.contains('@') { db::user_by_email(&mut conn, &name) } else { db::user_by_key(&mut conn, &key) }.map_err(internal)?
     };
     let who = match &user {
         Some(u) => format!("account:{}", u.id),
@@ -424,7 +430,7 @@ fn me(app: &App, req: &Req) -> R<Resp> {
 
 fn logout(app: &App, req: &Req) -> R<Resp> {
     let (_, token_id) = authenticate(app, req)?;
-    db::delete_token(&locked(&app.conn), token_id).map_err(internal)?;
+    db::delete_token(&mut *database(app)?, token_id).map_err(internal)?;
     Ok(Resp::no_content())
 }
 
@@ -455,10 +461,10 @@ fn int_param(place: &str, name: &str, text: &str, lo: i128, hi: i128) -> Result<
 }
 
 fn owned_shot(app: &App, user: &User, id: i64) -> R<ShotRow> {
-    owned_shot_in(&locked(&app.conn), user, id)
+    owned_shot_in(&mut *database(app)?, user, id)
 }
 
-fn owned_shot_in(conn: &Connection, user: &User, id: i64) -> R<ShotRow> {
+fn owned_shot_in(conn: &mut Db, user: &User, id: i64) -> R<ShotRow> {
     match db::shot_by_id(conn, id).map_err(internal)? {
         Some(sh) if sh.owner_id == Some(user.id) => Ok(sh),
         _ => Err(not_found("Shot not found")),
@@ -479,7 +485,7 @@ fn list_shots(app: &App, req: &Req) -> R<Resp> {
     if !errors.is_empty() {
         return Err(unprocessable(&errors));
     }
-    let rows = db::shots_of(&locked(&app.conn), user.id, offset.unwrap(), limit.unwrap()).map_err(internal)?;
+    let rows = db::shots_of(&mut *database(app)?, user.id, offset.unwrap(), limit.unwrap()).map_err(internal)?;
     Ok(Resp::json(200, &J::Arr(rows.iter().map(shot_json).collect())))
 }
 
@@ -489,7 +495,7 @@ fn create_shot(app: &App, req: &Req) -> R<Resp> {
     let (o, whole) = object_of(&body).map_err(|e| unprocessable(&e))?;
     let c = models::shot_create(o, &whole).map_err(|e| unprocessable(&e))?;
     let mut row = ShotRow { id: 0, x: c.x, y: c.y, made: c.made, game_date: c.game_date.iso(), note: c.note, player: user.username.clone(), owner_id: Some(user.id) };
-    row.id = db::insert_shot(&locked(&app.conn), &row).map_err(internal)?;
+    row.id = db::insert_shot(&mut *database(app)?, &row).map_err(internal)?;
     Ok(Resp::json(201, &shot_json(&row)))
 }
 
@@ -529,8 +535,8 @@ fn update_shot(app: &App, req: &Req, id_text: &str) -> R<Resp> {
     }
     let (id, upd) = (id.unwrap(), upd.unwrap());
     // read, change and write under ONE lock, so two PATCHes (or a PATCH and a DELETE) cannot interleave
-    let conn = locked(&app.conn);
-    let mut shot = owned_shot_in(&conn, &user, id)?;
+    let mut conn = database(app)?;
+    let mut shot = owned_shot_in(&mut conn, &user, id)?;
     #[cfg(test)]
     tests::pause_between_read_and_write();
     if let Some(x) = upd.x {
@@ -548,16 +554,16 @@ fn update_shot(app: &App, req: &Req, id_text: &str) -> R<Resp> {
     if let Some(n) = upd.note {
         shot.note = n;
     }
-    db::update_shot(&conn, &shot).map_err(internal)?;
+    db::update_shot(&mut conn, &shot).map_err(internal)?;
     Ok(Resp::json(200, &shot_json(&shot)))
 }
 
 fn delete_shot(app: &App, req: &Req, id_text: &str) -> R<Resp> {
     let (user, _) = authenticate(app, req)?;
     let id = shot_id(id_text).map_err(|e| unprocessable(&[e]))?;
-    let conn = locked(&app.conn);
-    owned_shot_in(&conn, &user, id)?;
-    db::delete_shot(&conn, id).map_err(internal)?;
+    let mut conn = database(app)?;
+    owned_shot_in(&mut conn, &user, id)?;
+    db::delete_shot(&mut conn, id).map_err(internal)?;
     Ok(Resp::no_content())
 }
 
@@ -603,7 +609,7 @@ fn chat_status(app: &App, req: &Req) -> R<Resp> {
 
 fn chat_history(app: &App, req: &Req) -> R<Resp> {
     let (user, _) = authenticate(app, req)?;
-    let lines = db::history(&locked(&app.conn), &user_key(&user)).map_err(internal)?;
+    let lines = db::history(&mut *database(app)?, &user_key(&user)).map_err(internal)?;
     let list = lines.iter().map(|(role, text)| obj([("role", s(role)), ("text", s(text))])).collect();
     Ok(Resp::json(200, &obj([("lines", J::Arr(list))])))
 }
@@ -613,7 +619,7 @@ fn chat_start_over(app: &App, req: &Req) -> R<Resp> {
     let key = user_key(&user);
     let marker = app.generation.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     locked(&app.started_over).insert(key.clone(), marker);
-    db::forget(&locked(&app.conn), &key).map_err(internal)?;
+    db::forget(&mut *database(app)?, &key).map_err(internal)?;
     Ok(Resp::no_content())
 }
 
@@ -669,7 +675,10 @@ fn chat_post(app: &App, req: &Req) -> R<Resp> {
     })?;
     // The connection is taken BEFORE the marker is compared: a Start over marks first and deletes second, so it
     // either shows here (nothing is saved) or deletes after these lines are in.
-    let conn = locked(&app.conn);
+    let mut conn = locked(&app.conn);
+    if let Err(e) = conn.ready() {
+        eprintln!("database not reachable: {e}");
+    }
     // a Start over pressed while this was being answered: this chat is not saved
     if locked(&app.started_over).get(&key).copied() == generation {
         #[cfg(test)]
@@ -678,7 +687,7 @@ fn chat_post(app: &App, req: &Req) -> R<Resp> {
         }
         // only a conversation that worked is kept; keeping it is a bonus (a failure here still returns the reply)
         let lines = [("user", request.messages.last().map(|m| m.text.as_str()).unwrap_or("")), ("deni", answer.reply.as_str())];
-        if let Err(e) = db::remember(&conn, &key, &lines, &now_iso()) {
+        if let Err(e) = db::remember(&mut conn, &key, &lines, &now_iso()) {
             eprintln!("could not save the conversation: {e}");
         }
     }
@@ -704,7 +713,7 @@ fn chart_svg(app: &App, req: &Req) -> R<Resp> {
             return Err(unprocessable(&[VErr::new(t, loc(&["query", "player"]), s(p)).with_msg(hoops_core::messages::message(t, &hoops_core::messages::length(1, 50)))]));
         }
     }
-    let mut shots = db::all_shots_of(&locked(&app.conn), user.id).map_err(internal)?;
+    let mut shots = db::all_shots_of(&mut *database(app)?, user.id).map_err(internal)?;
     if let Some(p) = player {
         let wanted = names::casefold(coretext::py_strip(&units(p)));
         shots.retain(|sh| names::casefold(&units(&sh.player)) == wanted);
@@ -1244,13 +1253,13 @@ mod tests {
         let key = user_key(&user);
         for i in 0..70 {
             let (u, d) = (format!("question {i}"), format!("answer {i}"));
-            db::remember(&locked(&a.conn), &key, &[("user", u.as_str()), ("deni", d.as_str())], "now").unwrap();
+            db::remember(&mut locked(&a.conn), &key, &[("user", u.as_str()), ("deni", d.as_str())], "now").unwrap();
         }
-        let lines = db::history(&locked(&a.conn), &key).unwrap();
+        let lines = db::history(&mut locked(&a.conn), &key).unwrap();
         assert_eq!(lines.len(), 100);
         assert_eq!(lines.first().unwrap().1, "question 20"); // 140 lines were saved: the first 40 are gone
         assert_eq!(lines.last().unwrap().1, "answer 69");
         // another account's lines are separate
-        assert!(db::history(&locked(&a.conn), "someone-else").unwrap().is_empty());
+        assert!(db::history(&mut locked(&a.conn), "someone-else").unwrap().is_empty());
     }
 }
