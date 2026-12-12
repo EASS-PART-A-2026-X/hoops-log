@@ -6,3 +6,4 @@ cd "$(dirname "$0")"
 ./setup.sh
 (cd .. && cargo test -q)
 PYTHONPATH=../../backend .venv/bin/python -m pytest tests -q
+./run_relational.sh

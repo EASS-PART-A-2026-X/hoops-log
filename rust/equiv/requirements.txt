@@ -11,3 +11,4 @@ pydantic[email]==2.14.1
 crossfuzz==0.0.3
 httpx==0.28.1
 fastapi==0.148.0
+z3-solver==5.5.0
