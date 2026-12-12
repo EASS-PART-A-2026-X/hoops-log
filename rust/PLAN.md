@@ -183,6 +183,14 @@ known difference.
 `hoops_core::chat` and `messages` for the checks and the error texts. The gate now sends chat traffic too. Results
 and what the work found: `VERIFICATION.md`. Not yet: PostgreSQL, the API docs pages, a run against a real model.
 
+## Phase 5 result (2026-12-11)
+
+`rust/equiv/relational/court_z3.py` and `rust/equiv/run_relational.sh`: Python and Rust court written as binary64 formulas;
+Z3 finds no point where zone or shot type differs (the box the API accepts, 0..50 by 0..47, and all f64), with `hypot`
+shared as an uninterpreted function (stated assumption: Rust's hypot equals CPython's is only sampled, phases 1-2).
+Encodings checked on 14,773 golden points (which reach every boundary); nine planted mutants found. Last step of `run_gate.sh`.
+See `VERIFICATION.md`.
+
 ## Phase 3 result, PostgreSQL slice (2026-12-12)
 
 `rust/server/src/db.rs` speaks SQLite or PostgreSQL. Gate: `rust/equiv/run_postgres_gate.sh` (Docker). Results in
