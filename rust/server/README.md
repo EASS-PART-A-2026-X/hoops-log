@@ -9,8 +9,10 @@ equiv/run_rust_server.sh 8031          # a throwaway database, raised rate limit
 target/debug/hoops_server --port 8031  # by hand: DATABASE_URL=sqlite:///some/file.db (default ./data/rust-app.db)
 ```
 
-Settings (the same names as the Python backend where there is one): `DATABASE_URL` (SQLite only: `sqlite:///relative.db`
-or `sqlite:////absolute.db`; `sqlite://` is in memory; any file named `app.db` is refused), `FRONTEND_ORIGINS`, `CLIENT_IP_HEADER`, `LOGIN_ATTEMPTS`, `LOGIN_FAILURES`,
+Settings (the same names as the Python backend where there is one): `DATABASE_URL` (SQLite: `sqlite:///relative.db`
+or `sqlite:////absolute.db`; `sqlite://` is in memory; any file named `app.db` is refused. PostgreSQL: `postgresql://`,
+`postgres://` or `postgresql+psycopg://`; a database that is not on this machine is refused unless
+`ALLOW_REMOTE_DATABASE=1`), `FRONTEND_ORIGINS`, `CLIENT_IP_HEADER`, `LOGIN_ATTEMPTS`, `LOGIN_FAILURES`,
 `REGISTER_ATTEMPTS`, `AI_SERVICE_URL` (default `http://localhost:8001`), `AI_SERVICE_TOKEN`, `AI_RATE_LIMIT`
 (chat requests a minute, default 10). Flags: `--host` (default 127.0.0.1), `--port` (default 8030).
 
@@ -32,7 +34,7 @@ format are copied from the Python backend and checked against it (see `../VERIFI
 | Area | Difference |
 |---|---|
 | AI service calls | No redirects are followed, as in Python. The status check has 3 s in all (Python: 3 s for each step of the call). "Never connected" (503 rather than 502) is told from the kind of error, and a failed name lookup from the standard library's message. A failed TLS handshake (bad certificate, not a TLS server) is 503 too, but a connection reset in the middle of the handshake is 502 here and 503 in Python. |
-| Database | SQLite only. A `postgresql://` address is refused. |
+| Database | SQLite or PostgreSQL. On PostgreSQL the tables are the ones SQLModel creates, so both servers can use one database. One connection behind a lock (Python keeps a pool). TLS follows the address's `sslmode` (`disable`, `prefer`, `require`), the certificate is always checked against the public roots when TLS is used; `verify-ca`/`verify-full` are not accepted. A hosted database (Neon) has not been tried. |
 | 422 answers | `type`, `loc` and `msg` of each error are copied and compared; `ctx` is left out and the echoed `input` is not compared. |
 | API docs | `/docs`, `/redoc` and `/openapi.json` are not served (404). |
 | Email addresses | A subset of `pydantic.EmailStr`: ASCII and letter-script addresses, the length and label rules, the special-use names, the refusal reasons. Not copied: IDNA (`xn--` names stay as typed instead of becoming letters, and a broken one is accepted), the Unicode names of unusual characters in a reason (`U+XXXX` instead), the separate texts for a bad bracketed IP address. |
@@ -49,4 +51,5 @@ format are copied from the Python backend and checked against it (see `../VERIFI
 ## Tests
 
 `cargo test -p hoops_server` (routing, accounts, shots, ownership, the way bodies are read, chart, demo, chat against
-a stand-in AI service; in-memory database) and the equivalence checks in `../equiv/` (`run_server_gate.sh`).
+a stand-in AI service; in-memory database) and the equivalence checks in `../equiv/` (`run_server_gate.sh` on SQLite,
+`run_postgres_gate.sh` on a throwaway PostgreSQL in Docker).

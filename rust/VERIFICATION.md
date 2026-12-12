@@ -153,7 +153,7 @@ seed 41: 150 conversations, 6,150 steps) showed no difference.
 
 ### Limits
 
-- Not copied (listed in `rust/server/README.md`): PostgreSQL, `/docs`, IDNA email domains,
+- Not copied (listed in `rust/server/README.md`): `/docs`, IDNA email domains,
   fractional negative timestamps, one integer quirk (`0-0`), UTF-16 JSON, the exact nesting depth.
 - Rate limits were raised for the fuzz runs; the limiter code is a port but its timing is not compared.
 - The conversations are random and about half of the steps stop at login (401); passwords are hashed with the
@@ -200,3 +200,21 @@ Planted bugs: `rust/equiv/run_planted.sh` (each mutant of `court.rs` must make i
 - CrossHair found a float fact on the Python side: at x = 2.999999999999999, `x - 25` rounds to exactly -22.0, so the point counts as on the line (a two). "Strictly beyond the line" holds to float precision, not to the real number.
 - CrossHair is a search, not a proof. Kani is bounded to the input box (0..50 by 0..47) and to what the harness says.
 - Kani on this machine needs `cc` and `gcc` on PATH pointing to the Zig wrapper (`~/.local/bin/zigcc`): no system C compiler.
+
+## Phase 3, PostgreSQL slice (2026-12-12)
+
+Gate: `rust/equiv/run_postgres_gate.sh`, against a throwaway `postgres:16` container.
+
+| Claim | Evidence | Level |
+|---|---|---|
+| The Rust server creates the same schema as the backend | `pg_dump --schema-only` of a database made by each, diffed (106 lines, identical) | exact for PostgreSQL 16 |
+| The golden scenario gives the same answers | 49 of 49 steps | evidence (49 requests) |
+| The two servers can use one database | each signs up and adds a shot; the other accepts the token and the password, shows the same shot and refuses the same email (`pg_shared_check.py`) | evidence (6 checks) |
+| Rust recovers when the database drops its connection | the connections are terminated on the server, the next request answers 200 | one case |
+| Random conversations give the same answers, each server on its own PostgreSQL database | 300 conversations (seed 7), 0 differences | evidence (sampled; the AI service is the fake one) |
+| The gate can fail | a PostgreSQL-only bug (PATCH loses the note) was found after 20 conversations (the 6 shared-database checks did not see it) | planted bug |
+
+Limits: database contents are compared only through the API answers; TLS to a hosted database (Neon) is not tried; a
+`String` with a NUL byte and other inputs PostgreSQL refuses are covered only as far as the fuzzer draws them;
+concurrent writers to one database are not tested.
+
