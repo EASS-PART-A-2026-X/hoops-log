@@ -2,7 +2,7 @@
 # Phase 3 gate on PostgreSQL: the Rust server against the Python backend, each on a throwaway database in a
 # throwaway postgres:16 container. Needs ~/.cargo/bin and ~/.local/bin on PATH, and Docker (DOCKER=path if
 # `docker` is not on PATH). SEQUENCES=n random conversations (default 100). Ports 8013, 8021, 8022, 8031,
-# 8032, 15444. Never port 8000.
+# 8032, 15444, 15445. Never port 8000.
 set -e
 cd "$(dirname "$0")"
 DOCKER=${DOCKER:-docker}
@@ -24,7 +24,7 @@ until "$DOCKER" exec "$NAME" pg_isready -q -h 127.0.0.1 -U postgres; do
   i=$((i + 1)); [ "$i" -lt 60 ] || { echo "GATE FAILED: postgres did not start"; exit 1; }; sleep 2
 done
 sql() { "$DOCKER" exec "$NAME" psql -q -v ON_ERROR_STOP=1 -U postgres -c "$1"; }
-for db in schema_py_test schema_rs_test golden_test fuzz_py_test fuzz_rs_test shared_test; do sql "CREATE DATABASE $db"; done
+for db in schema_py_test schema_rs_test golden_test fuzz_py_test fuzz_rs_test shared_test proxy_test; do sql "CREATE DATABASE $db"; done
 
 python_tables() {
   (cd ../../backend && DATABASE_URL="$PG/$1" uv run python -c "import app.main; from app.db import create_db_and_tables as c; c()")
@@ -77,6 +77,19 @@ until curl -sf http://127.0.0.1:8032/health >/dev/null && curl -sf http://127.0.
 done
 KILL="\"$DOCKER\" exec $NAME psql -q -U postgres -c \"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = 'shared_test' AND pid <> pg_backend_pid()\""
 .venv/bin/python pg_shared_check.py http://127.0.0.1:8032 http://127.0.0.1:8031 "$KILL" "\"$DOCKER\" pause $NAME" "\"$DOCKER\" unpause $NAME" || { echo "GATE FAILED: shared database"; exit 1; }
+for pid in $PIDS; do kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true; done; PIDS=""
+
+echo "== the old connection goes silent, new ones work"
+python3 silent_proxy.py 15445 15444 >/dev/null 2>&1 &
+PROXY=$!; PIDS="$PROXY"; sleep 1
+RS_PID=$(RUST_DATABASE_URL="postgresql://postgres:pgcheck@127.0.0.1:15445/proxy_test" ./run_rust_server.sh 8031); PIDS="$PROXY $RS_PID"; sleep 2
+TOKEN=$(curl -sf -m 30 -H 'content-type: application/json' -d '{"email":"p@example.com","username":"Proxy","password":"correct-horse-9","password_confirm":"correct-horse-9"}' http://127.0.0.1:8031/auth/register | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')
+kill -USR1 "$PROXY"
+for n in 1 2; do
+  code=$(curl -s -o /dev/null -m 30 -w '%{http_code}' -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8031/shots || true)
+  [ "$code" = 200 ] || { echo "GATE FAILED: request $n after the silent connection answered '$code'"; exit 1; }
+done
+echo "  ok   both requests answered 200"
 for pid in $PIDS; do kill -- "-$pid" 2>/dev/null || kill "$pid" 2>/dev/null || true; done; PIDS=""
 
 echo "== random conversations, Python against Rust, each on Postgres"

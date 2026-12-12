@@ -237,10 +237,11 @@ Gate: `rust/equiv/run_postgres_gate.sh`, against a throwaway `postgres:16` conta
 | The two servers can use one database | each signs up and adds a shot; the other accepts the token and the password, shows the same shot and refuses the same email; each saves a chat (fake AI service) that the other shows and deletes (`pg_shared_check.py`) | evidence (10 checks) |
 | Rust recovers when the database drops its connection | the connections are terminated on the server, the next request answers 200 | one case |
 | Rust does not hang on a database that goes silent | the container is frozen: a request answers 500 after about 20 s (5 s check, 15 s reconnect) and 200 once it is back | one case |
+| A silent old connection is replaced | through a proxy that stops answering the open connection but accepts new ones, the next request answers 200 (it hung for ever before the verifier found it) | one case |
 | A busy port is a plain message | exit 2, no panic (it aborted with a double panic before the review) | one case |
 | Random conversations give the same answers, each server on its own PostgreSQL database | 300 conversations (seed 7), 0 differences | evidence (sampled; the AI service is the fake one) |
 | The gate can fail | a PostgreSQL-only bug (PATCH loses the note) was found after 20 conversations (the shared-database checks did not see it) | planted bug |
 
 Limits: database contents are compared only through the API answers; TLS to a hosted database (Neon) is not tried; a
 `String` with a NUL byte and other inputs PostgreSQL refuses are covered only as far as the fuzzer draws them;
-concurrent writers to one database are not tested; while the database is down, waiting requests reconnect one after another (up to 15 s each).
+concurrent writers to one database are not tested; while the database is down, waiting requests reconnect one after another (up to 15 s each). No time limit covers a query already running when its connection goes silent; a timed-out connection attempt leaves its thread behind.

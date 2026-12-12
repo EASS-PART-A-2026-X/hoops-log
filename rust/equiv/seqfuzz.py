@@ -14,6 +14,7 @@ Never uses port 8000 or a real database: spawned servers use throwaway databases
 """
 
 import argparse
+import re
 from urllib.parse import urlsplit
 import json
 import os
@@ -242,8 +243,8 @@ def env_database(name):
     url = os.environ.get(name) if USE_ENV_DATABASES else None
     if url:
         parts = urlsplit(url)
-        if parts.scheme != "postgresql" or parts.hostname not in ("localhost", "127.0.0.1") or "test" not in parts.path or parts.query:
-            raise SystemExit(f"{name} must be a postgresql:// database on this machine with 'test' in its name")
+        if parts.scheme != "postgresql" or parts.hostname not in ("localhost", "127.0.0.1") or "test" not in re.split(r"[^a-z0-9]+", parts.path.lower()) or parts.query:
+            raise SystemExit(f"{name} must be a postgresql:// database on this machine with 'test' as a word of its name")
     return url
 
 

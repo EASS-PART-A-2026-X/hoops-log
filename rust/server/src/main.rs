@@ -103,7 +103,7 @@ async fn entry(State(app): State<Arc<app::App>>, ConnectInfo(peer): ConnectInfo<
 /// The Postgres address in `url`, or None when it is not one. `postgresql+psycopg://` (the Python backend's
 /// spelling) is accepted too. This server is built to be compared with the Python one and must not reach real
 /// data by accident, so by default the database must be on this machine (`allow_remote`) and its name must
-/// contain `test` (`allow_any_name`).
+/// have `test` as a word of it, as in `hoops_test` (`allow_any_name`).
 fn postgres_address(url: &str, allow_remote: bool, allow_any_name: bool) -> Result<Option<String>, String> {
     let Some(rest) = ["postgresql+psycopg://", "postgresql://", "postgres://"].iter().find_map(|p| url.strip_prefix(p)) else {
         return Ok(None);
@@ -115,8 +115,9 @@ fn postgres_address(url: &str, allow_remote: bool, allow_any_name: bool) -> Resu
     }
     // with no name in the address, Postgres takes the user's
     let name = config.get_dbname().or(config.get_user()).unwrap_or("");
-    if !name.contains("test") && !allow_any_name {
-        return Err(format!("refusing the database '{name}': its name does not contain 'test', so it may hold real data; set ALLOW_ANY_DATABASE=1 to use it"));
+    let throwaway = name.split(|c: char| !c.is_ascii_alphanumeric()).any(|word| word.eq_ignore_ascii_case("test"));
+    if !throwaway && !allow_any_name {
+        return Err(format!("refusing the database '{name}': its name has no 'test' word (like hoops_test), so it may hold real data; set ALLOW_ANY_DATABASE=1 to use it"));
     }
     Ok(Some(address))
 }
@@ -272,7 +273,7 @@ mod tests {
             assert!(postgres_address(remote, true, false).unwrap().is_some(), "{remote}");
         }
         // a database on this machine that does not look like a throwaway one
-        for real in ["postgresql://u@localhost/hoops", "postgresql://postgres@127.0.0.1"] {
+        for real in ["postgresql://u@localhost/hoops", "postgresql://u@localhost/latest", "postgresql://u@localhost/contest_results", "postgresql://postgres@127.0.0.1"] {
             assert!(postgres_address(real, true, false).is_err(), "{real} must be refused");
             assert!(postgres_address(real, false, true).unwrap().is_some(), "{real}");
         }

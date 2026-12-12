@@ -48,7 +48,11 @@ pub fn causes(e: &dyn std::error::Error) -> String {
     let mut text = e.to_string();
     let mut cause = e.source();
     while let Some(c) = cause {
-        text = format!("{text}: {c}");
+        // from the database server only the message and code: its DETAIL can quote a whole row, password hash too
+        text = match c.downcast_ref::<postgres::error::DbError>() {
+            Some(db) => format!("{text}: {} (SQLSTATE {})", db.message(), db.code().code()),
+            None => format!("{text}: {c}"),
+        };
         cause = c.source();
     }
     text
@@ -207,7 +211,10 @@ impl Db {
     pub fn ready(&mut self) -> Result<()> {
         if let Db::Postgres(client, url) = self {
             if client.is_closed() || client.is_valid(PING_LIMIT).is_err() {
-                **client = connect(url)?;
+                let old = std::mem::replace(&mut **client, connect(url)?);
+                // dropping a client waits for its connection to finish, which a silent one never does:
+                // that must not happen here, under the lock every request needs
+                std::thread::spawn(move || drop(old));
             }
         }
         Ok(())

@@ -676,11 +676,16 @@ fn chat_post(app: &App, req: &Req) -> R<Resp> {
     // The connection is taken BEFORE the marker is compared: a Start over marks first and deletes second, so it
     // either shows here (nothing is saved) or deletes after these lines are in.
     let mut conn = locked(&app.conn);
-    if let Err(e) = conn.ready() {
-        eprintln!("database not reachable: {e}");
-    }
+    // no database: the reply still goes back, and nothing is tried on a connection that may never answer
+    let reachable = match conn.ready() {
+        Ok(()) => true,
+        Err(e) => {
+            eprintln!("could not save the conversation: {e}");
+            false
+        }
+    };
     // a Start over pressed while this was being answered: this chat is not saved
-    if locked(&app.started_over).get(&key).copied() == generation {
+    if reachable && locked(&app.started_over).get(&key).copied() == generation {
         #[cfg(test)]
         if tests::SLOW_SAVE.load(std::sync::atomic::Ordering::SeqCst) {
             std::thread::sleep(std::time::Duration::from_millis(300));
