@@ -1,0 +1,104 @@
+{
+ "type": "function",
+ "function": {
+  "name": "final_result",
+  "description": "What the agent must produce (the output type the model is held to).",
+  "parameters": {
+   "properties": {
+    "reply": {
+     "maxLength": 1500,
+     "minLength": 1,
+     "type": "string"
+    },
+    "proposals": {
+     "default": [],
+     "items": {
+      "description": "One shot as the MODEL writes it: a named `spot`, or explicit feet, never both.\n\nThe model never writes coordinates for a named place. It picks the place from a\nfixed list and the service turns it into exact feet (app/spots.py). It writes x and\ny only when the player's own words give feet.",
+      "properties": {
+       "spot": {
+        "default": null,
+        "anyOf": [
+         {
+          "enum": [
+           "at_the_rim",
+           "left_block",
+           "right_block",
+           "left_elbow",
+           "right_elbow",
+           "free_throw_line",
+           "left_corner_three",
+           "right_corner_three",
+           "left_wing_three",
+           "right_wing_three",
+           "top_of_key_three"
+          ],
+          "type": "string"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "x": {
+        "default": null,
+        "anyOf": [
+         {
+          "maximum": 50,
+          "minimum": 0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "y": {
+        "default": null,
+        "anyOf": [
+         {
+          "maximum": 47,
+          "minimum": 0,
+          "type": "number"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "made": {
+        "type": "boolean"
+       },
+       "game_date": {
+        "format": "date",
+        "type": "string"
+       },
+       "note": {
+        "default": "",
+        "maxLength": 200,
+        "type": "string"
+       },
+       "quote": {
+        "default": "",
+        "maxLength": 200,
+        "type": "string"
+       }
+      },
+      "required": [
+       "made",
+       "game_date"
+      ],
+      "title": "AgentShot",
+      "type": "object"
+     },
+     "maxItems": 20,
+     "type": "array"
+    }
+   },
+   "required": [
+    "reply"
+   ],
+   "title": "AgentChatResult",
+   "type": "object"
+  }
+ }
+}

@@ -1,6 +1,6 @@
 # Rust port with cross-language equivalence checks: plan
 
-Status: phases 0 to 5 done, PostgreSQL included (results at the end of this file and in VERIFICATION.md); phases 6-8 not started. Nothing outside `rust/` changes. The Python backend, AI service and
+Status: phases 0 to 6 done, PostgreSQL included (results at the end of this file and in VERIFICATION.md); phases 7-8 not started. Nothing outside `rust/` changes. The Python backend, AI service and
 TypeScript frontend stay as they are and stay the **reference**.
 
 ## Question
@@ -195,3 +195,10 @@ See `VERIFICATION.md`.
 
 `rust/server/src/db.rs` speaks SQLite or PostgreSQL. Gate: `rust/equiv/run_postgres_gate.sh` (Docker). Results in
 `VERIFICATION.md`. Not yet: a hosted database over TLS (Neon), the API docs pages.
+
+## Phase 6 result (2026-12-14)
+
+`rust/ai-service` (`hoops_ai`): `/chat` and `/health` with the same settings, fallback chain, repairs, limits and
+deadlines. Gate: `rust/equiv/run_ai_gate.sh`: both services against a fake Groq, comparing answers and the
+requests sent to the provider; eight planted bugs. Results and limits: `VERIFICATION.md`. Not claimed: anything
+about a real model or the real Groq.
