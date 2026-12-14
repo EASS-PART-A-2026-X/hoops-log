@@ -171,10 +171,10 @@ pub fn call(base: &str, key: &str, body: &Json, timeout: Duration) -> Result<Rep
         return parsed.map(Reply::Completion).ok_or(Failure::Other);
     }
     let parsed = parsed.unwrap_or(Json::Null);
-    if status == 400 {
-        if let Some(generation) = tool_use_failed(&parsed) {
-            return Ok(Reply::ToolUseFailed(generation));
-        }
+    if status == 400
+        && let Some(generation) = tool_use_failed(&parsed)
+    {
+        return Ok(Reply::ToolUseFailed(generation));
     }
     Err(classify(status, &parsed, &text, header_wait))
 }
