@@ -32,5 +32,8 @@ service (`equiv/ai/export_prompt.py`), and the gate fails when they are stale.
 - An answer from the provider that is a JSON object but not a completion is only checked for a first choice.
   Other malformed shapes inside that choice are a 502 here and are not compared.
 - Python cancels a call when the 60 s of the request are up; here each call's time limit is what is left of them.
+- More than 64 chats at once: the rest wait in a queue, and the 60 s of a request start when its chat starts, not when it arrives.
+- A request body over 4 MiB is a 413; one that cannot be read is a 400. Python's own limit was not compared.
+- Settings are read as they are (an untrimmed `GROQ_API_KEY`, an empty `GROQ_BASE_URL`), as the Python service reads them.
 - A caller who hangs up does not stop the model call that is under way.
 - No model name from a real Groq answer, no real model and no TLS connection to Groq has been exercised.

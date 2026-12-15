@@ -474,6 +474,7 @@ dependencies = [
  "chrono",
  "getrandom 0.4.3",
  "hoops_core",
+ "http-body-util",
  "serde_json",
  "tokio",
  "ureq",

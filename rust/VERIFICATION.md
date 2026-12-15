@@ -270,4 +270,4 @@ About the Python service (copied, not changed): a `200` from the provider with n
 
 Limits: the fake answers only the shapes we thought of; the real Groq and a real model were never called, so
 nothing here says the Rust service gives good answers. Behaviour was recorded from pydantic-ai 2.71.0: an upgrade
-can change it, and the gate is what would show it. The list of known differences is in `ai-service/README.md`.
+can change it, and the gate is what would show it. The list of known differences is in `rust/ai-service/README.md`.

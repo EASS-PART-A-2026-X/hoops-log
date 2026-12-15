@@ -153,8 +153,13 @@ async fn entry(request: Request) -> Response {
     if allowed == "GET" {
         return answer(reply(200, &json!({"status": "ok", "model": configured_model()})), None);
     }
-    let Ok(bytes) = axum::body::to_bytes(body, 4 * 1024 * 1024).await else {
-        return answer(detail(413, "Request body too large"), None);
+    let bytes = match axum::body::to_bytes(body, MAX_BODY).await {
+        Ok(bytes) => bytes,
+        Err(error) if std::error::Error::source(&error).is_some_and(|s| s.is::<http_body_util::LengthLimitError>()) => {
+            return answer(detail(413, "Request body too large"), None);
+        }
+        // the caller hung up or sent a broken body: not a size problem
+        Err(_) => return answer(detail(400, "The request body could not be read."), None),
     };
     let (content_type, token) = (header("content-type"), header("x-service-token"));
     // the model call takes seconds: keep it off the async threads
@@ -188,6 +193,7 @@ fn arguments() -> Result<SocketAddr, String> {
 /// The JSON reader goes 5,000 levels deep, which needs about 12 MB of stack.
 const THREAD_STACK: usize = 64 * 1024 * 1024;
 const MAX_REQUEST_THREADS: usize = 64;
+const MAX_BODY: usize = 4 * 1024 * 1024;
 
 fn main() {
     let address = arguments().unwrap_or_else(|e| {
