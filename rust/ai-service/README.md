@@ -8,6 +8,9 @@ cargo run -p hoops_ai -- --port 8031        # AI_MODEL=test needs no key
 equiv/run_ai_gate.sh                        # compare the two, from rust/
 ```
 
+The gate is run by hand. It is not a step of the CI workflow (it needs the Python service's environment and takes
+several minutes), so nothing automatic compares the two services.
+
 Settings are the Python service's: `AI_MODEL` (`test`, `groq:<name>`, or a comma-separated chain),
 `GROQ_API_KEY`, `GROQ_BASE_URL`, `AI_SERVICE_TOKEN`, `AI_REQUIRE_TOKEN`. No model was added.
 
