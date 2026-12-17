@@ -20,12 +20,14 @@ A shot chart for basketball players and coaches: log your shots, see where you s
 
 ![Hoops Log: the heat map of a player's shots on a 3D court, with the shooting percentage of each zone](docs/images/hoops-log.png)
 
+**Live:** https://hoops-log.onrender.com (free hosting: after a quiet spell the first load can take up to a minute while the services wake up).
+
 [Run it](#run-it) · [The app](#the-app) · [Endpoints](#endpoints) · [Security](#accounts-and-security) · [Analytics and privacy](#analytics-and-privacy) · [Tests](#test) · [How I know the tests are good](#how-i-know-the-tests-are-good) · [The AI service](#the-ai-service) · [How the AI path fails](#how-the-ai-path-fails) · [How I evaluate the AI](#how-i-evaluate-the-ai) · [The software factory](#the-software-factory) · [AI use](#ai-use) · [Open-source contributions](#open-source-contributions)
 
 **Course checklist**
 - [x] **EX1, backend:** CRUD API with validation, SQLite that survives restarts, Docker, and tests with a mutation score ([how I know the tests are good](#how-i-know-the-tests-are-good))
 - [x] **EX2, frontend:** React app on the same API with accounts (log in and sign up), loading, empty and error states, a built-in demo, unit tests and a real-browser suite that also runs every night ([frontend/README.md](frontend/README.md))
-- [ ] **EX3, AI service and operations:** in progress. Done: Deni's chat on a Pydantic AI service with a real model, Docker Compose, failure tests, an evaluation set, and a software factory. To do: deployment, a release tag and the demo video
+- [x] **EX3, AI service and operations:** Deni's chat on a separate Pydantic AI service with a real model, Docker Compose, failure tests, an evaluation set with real-model results, a software factory, and a free deployment (live address below). The demo video link goes here when it is recorded.
 
 ## Versions handed in
 Each hand-in is pinned by a git tag, so the link keeps showing exactly what was submitted even after `main` moves on.
@@ -33,8 +35,8 @@ Each hand-in is pinned by a git tag, so the link keeps showing exactly what was 
 | Hand-in | Tag | Commit | What it is |
 |---|---|---|---|
 | EX1 | [`ex1`](https://github.com/EASS-PART-A-2026-X/hoops-log/tree/ex1) | `401568d` | Backend only, tested on 6 Nov 2026 |
-| EX2 | [`ex2`](https://github.com/EASS-PART-A-2026-X/hoops-log/tree/ex2) | `2555278` | Backend and browser frontend |
-| EX3 | `ex3` (added on submission) | | Three services, AI service, Compose, evals |
+| EX2 | [`ex2`](https://github.com/EASS-PART-A-2026-X/hoops-log/tree/ex2) | `3f972b5` | Backend and browser frontend |
+| EX3 | [`v1.0.0`](https://github.com/EASS-PART-A-2026-X/hoops-log/releases/tag/v1.0.0) | see the tag | Three services, AI service, Compose, evals, free deployment |
 
 ## Run it
 Two programs run at once, each in its own terminal. You need [uv](https://docs.astral.sh/uv/) (0.12 or newer; it installs Python 3.14 for you) and Node 24 or newer.
@@ -68,7 +70,7 @@ The named volume holds the database, so shots survive `docker rm -f backend` and
 | `LOGIN_ATTEMPTS` | `30` | Login tries per address in 5 minutes. |
 | `LOGIN_FAILURES` | `8` | Failed logins per address and account in 5 minutes. |
 | `REGISTER_ATTEMPTS` | `10` | Sign-ups per address per hour. |
-| `CLIENT_IP_HEADER` | *(empty)* | Which request header holds the visitor's address, for the rate limits above. Empty: the connection's address, which behind a host's proxy is the proxy's (every visitor looks the same). Name a header the proxy **overwrites** (Render sits behind Cloudflare, which writes `cf-connecting-ip`: stated in Render's articles, to be confirmed on the first deploy). Never `X-Forwarded-For`: a caller can put their own value first. Set it **only** when the app cannot be reached except through that proxy: a caller who reaches it directly would choose their own address. Keep it unset for local runs and Compose. Addresses are normalised (IPv4-mapped IPv6 is the IPv4 address, an IPv6 address stands for its /64, a scope id is refused; a visitor given a larger IPv6 block, a /56 or /48, can still get many budgets, and visitors that share one /64 share a budget: accepted); a missing or invalid value falls back to the connection's address and is logged once. |
+| `CLIENT_IP_HEADER` | *(empty)* | Which request header holds the visitor's address, for the rate limits above. Empty: the connection's address, which behind a host's proxy is the proxy's (every visitor looks the same). Name a header the proxy **overwrites** (Render sits behind Cloudflare, which writes `cf-connecting-ip`: stated in Render's articles, still not confirmed on the live site). Never `X-Forwarded-For`: a caller can put their own value first. Set it **only** when the app cannot be reached except through that proxy: a caller who reaches it directly would choose their own address. Keep it unset for local runs and Compose. Addresses are normalised (IPv4-mapped IPv6 is the IPv4 address, an IPv6 address stands for its /64, a scope id is refused; a visitor given a larger IPv6 block, a /56 or /48, can still get many budgets, and visitors that share one /64 share a budget: accepted); a missing or invalid value falls back to the connection's address and is logged once. |
 | `AI_SERVICE_URL` | `http://localhost:8001` | Where the AI service listens (`ai-service/`). Only `/chat` and `/chat/status` use it. |
 | `AI_RATE_LIMIT` | `10` | How many `POST /chat` requests are allowed per minute, all callers together (one shared budget on purpose: it protects the model's small free quota, and a limit per visitor would not cap the total; the cost is that one heavy user can use up the minute for everybody). Only requests that pass validation count. Read on every request, so it changes without a restart. Not a whole number of at least 1: the default. |
 | `AI_SERVICE_TOKEN` | *(empty)* | If the AI service asks for a token (its own `AI_SERVICE_TOKEN`), the same value is sent in the `X-Service-Token` header. |
@@ -94,7 +96,7 @@ docker compose up --build
 - **Check it.** `python3 scripts/compose_check.py` builds the stack on spare ports and checks health, the frontend (and that its bundle points at the backend), CORS, persistence, and the AI service being stopped and restarted (about a minute). `scripts/ci.sh --docker` runs it too.
 
 ### On the internet, for free
-`render.yaml` describes the three services for Render (free plans), with Neon Postgres for the data and Groq for the model; [docs/deploy.md](docs/deploy.md) has the steps, the values you need and what is still to be confirmed on the first deploy. [docs/runbook.md](docs/runbook.md) is what to do when something is wrong, how to redeploy and roll back, and how to rotate the keys. The Docker images listen on `PORT` when a host sets it.
+`render.yaml` describes the three services for Render (free plans), with Neon Postgres for the data and Groq for the model; [docs/deploy.md](docs/deploy.md) has the steps, the values you need and the two things still not confirmed after the first deploy. [docs/runbook.md](docs/runbook.md) is what to do when something is wrong, how to redeploy and roll back, and how to rotate the keys. The Docker images listen on `PORT` when a host sets it.
 
 ## The app
 Screenshots use generated demo shots, not real games.
@@ -188,7 +190,7 @@ Every shot belongs to an account. You sign up with an email, a username and a pa
 **How it works.** `POST /auth/register` and `POST /auth/login` return `{token, user}`. The frontend keeps the token in `localStorage`, sends it as `Authorization: Bearer <token>`, and asks `/auth/me` on load to check it still works. When a request gets a 401, the login screen opens over the app, so a half-typed shot is not lost. The code is in `backend/app/` (`security.py` for passwords, tokens and limits, `deps.py` for the lock, `routers/auth.py` for the routes) and `frontend/src/auth/`.
 
 **Not covered yet.**
-- **HTTPS.** Run locally, the token travels as plain HTTP. A deployed app must sit behind HTTPS: the Render setup in [docs/deploy.md](docs/deploy.md) relies on Render serving every `onrender.com` address over HTTPS (to be confirmed on the first deploy).
+- **HTTPS.** Run locally, the token travels as plain HTTP. A deployed app must sit behind HTTPS: the Render setup in [docs/deploy.md](docs/deploy.md) relies on Render serving every `onrender.com` address over HTTPS (the live site is served that way).
 - The email is not verified and there is no password reset (both need an email service).
 - Sign-up says when an email or username is already used, so someone can find out whether an address has an account (login never says which part was wrong). Sign-up is rate-limited to slow that down.
 - A token in `localStorage` can be read by a script injected into the page. React escapes everything it draws, and the browser tests try HTML in names.

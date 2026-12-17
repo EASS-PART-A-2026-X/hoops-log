@@ -55,6 +55,8 @@ Render may add a random suffix to a service name that is already taken: always c
 - **Redeploy / roll back.** *Manual Deploy* on a service redeploys; its *Events* page offers *Rollback* to an earlier deploy. To stop everything: *Suspend* the three services.
 - **Analytics.** `VITE_PUBLIC_POSTHOG_KEY` is baked into the site at build time. Leave it empty and nothing is sent. See the README, "Analytics and privacy". The PostHog project's *Discard client IP data* setting is still to be switched on.
 
-## To confirm on the first deploy
+## Confirmed on the first deploy, and what is still open
+
+Confirmed on 2026-12-17 by using the live site: Render accepted `render.yaml`, the free Docker services pick up `PORT`, Neon's string works with the Postgres driver (the live backend stores and returns shots), the site and both APIs are served over HTTPS. **Still not verified:** which address the backend sees for a visitor (that Render's Cloudflare writes `cf-connecting-ip`), and the PostHog *Discard client IP data* setting. The paragraph below is the list as it was written before the deploy.
 
 Not verified yet (they need the real accounts): that Render accepts every field of `render.yaml` (`sync: false`, the static site's `headers`, `dockerContext`), that Node 24 is used for the static build (`NODE_VERSION`), that the free Docker services pick up `PORT` (the images listen on it; tested locally with `PORT=10000`), that Neon's direct string works with the Postgres driver as it is (`sslmode=require`; the code is tested against a local Postgres 16, not against Neon), and which address the backend sees for a visitor.

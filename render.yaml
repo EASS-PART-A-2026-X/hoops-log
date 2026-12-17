@@ -62,7 +62,7 @@ services:
     envVars:
       - key: AI_MODEL
         # A chain: the second model is asked when the first is rate-limited or down (Groq limits each model
-        # separately, same key). Not yet run through the evals: see ai-service/README.md.
+        # separately, same key). Only the second model was run through the evals: see the main README.
         value: groq:openai/gpt-oss-120b,groq:openai/gpt-oss-20b
       - key: GROQ_API_KEY # a secret: only here, never in Git
         sync: false
