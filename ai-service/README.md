@@ -188,10 +188,10 @@ for the backend.
 
 The backend calls `POST /chat` from its own `POST /chat` (see the main README), adds the zone and
 shot type, limits requests to 10 a minute, and checks the answer against its own rules. The frontend's
-chat with Deni is the screen that uses it. The browser never calls this service.
+chat with Deni is the screen that uses it. The browser never sends chat requests to this service; on the deployed site it only pings `GET /health` (to wake the free host), and ignores the answer.
 
-## Not here yet
+## Not done
 
-The proposed shots drawn on the court (saved conversations live in the backend, which keeps them),
-a Dockerfile and Docker Compose entry, the evaluation dataset with real-model results, and
-deployment.
+The main model `gpt-oss-120b` was not run through the real-model evaluation (it costs too much); the backup
+`gpt-oss-20b` was, and its results are in the main README. The Dockerfile, the Compose entry and the free
+deployment are described in the main README.

@@ -126,8 +126,8 @@ admin screen and no way to ban one account.
 
 - A free service needs up to a minute to wake after a quiet spell: the page says so and waits, it
   cannot prevent it. Keeping both always awake would use up the monthly hours.
-- The AI model chain (`gpt-oss-120b`, then `gpt-oss-20b`) has not yet been run through the
-  real-model evaluation, so the second model may answer worse (Hebrew, structured output).
+- Only the backup model (`gpt-oss-20b`) was run through the real-model evaluation; the main model
+  (`gpt-oss-120b`) was not, because it costs too much. See the main README for the 20b results.
 - A broken model setting still shows as "available" until a chat fails
   ([failure-modes.md](failure-modes.md), Known limits).
 - Sign-up is open and emails are not verified; the limits above protect the quotas.
