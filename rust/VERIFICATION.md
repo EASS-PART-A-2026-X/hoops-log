@@ -245,3 +245,29 @@ Gate: `rust/equiv/run_postgres_gate.sh`, against a throwaway `postgres:16` conta
 Limits: database contents are compared only through the API answers; TLS to a hosted database (Neon) is not tried; a
 `String` with a NUL byte and other inputs PostgreSQL refuses are covered only as far as the fuzzer draws them;
 concurrent writers to one database are not tested; while the database is down, waiting requests reconnect one after another (up to 15 s each). No time limit covers a query already running when its connection goes silent; a timed-out connection attempt leaves its thread behind.
+
+## Phase 6, the AI service in Rust (2026-12-14)
+
+Gate: `rust/equiv/run_ai_gate.sh`. The Python and Rust AI services run side by side and talk to one fake Groq
+(`equiv/ai/fake_groq.py`). A case passes when both give the same status and body **and asked the provider the same
+things**, request by request (the random prompt marker, the random id of a recovered call and the wording after
+`Invalid JSON: ` are masked; tool results and arguments are compared as values). No key and no real model.
+
+| Claim | Evidence | Level |
+|---|---|---|
+| Same answers and same provider requests on the written cases | about 270: good and bad answers, repairs and how they are counted, several tool calls in one reply, text, fences and thinking, cut-off and filtered answers, the call and token limits, every provider status, rate-limit waits, the two-model chain, the token, the settings, broken provider replies, odd HTTP requests, the 30 s and 60 s limits | evidence (chosen cases) |
+| Same on random request bodies and random model answers | `--fuzz`, seeded; the counts are in the gate's output | evidence (sampled) |
+| The comparison can fail | `equiv/ai/planted.py`: eight planted bugs. The first run missed one (a moved spot: only one place was ever used), which added the all-places case | planted bugs |
+
+Differences the comparison found in the port while it was written, all fixed: retry budgets counted per response
+and per tool name, a spent budget failing a response that also holds a good call, pydantic's different wording for
+already-read and JSON arguments, text joined around thinking blocks without a gap, a JSON `null` body being a
+wrong type here although it is a missing body in the backend, a date given as a huge integer, and a stack overflow
+on deeply nested JSON that killed the Rust process.
+
+About the Python service (copied, not changed): a `200` from the provider with no choice in it is answered with a
+500 ("unexpected problem"), not the usual 502. The backend turns both into a 502 for the player.
+
+Limits: the fake answers only the shapes we thought of; the real Groq and a real model were never called, so
+nothing here says the Rust service gives good answers. Behaviour was recorded from pydantic-ai 2.71.0: an upgrade
+can change it, and the gate is what would show it. The list of known differences is in `rust/ai-service/README.md`.
