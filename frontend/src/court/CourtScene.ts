@@ -71,6 +71,10 @@ const MISSED = '#8ec1ff'
 const SELECTED = '#ffffff'
 const FLIGHT_MS = 900
 const SETTLE_MS = 520
+// Flight-path mode: each ball flies its arc once (starts spread over ARC_SPREAD_MS), then the scene rests.
+const ARC_PASS_MS = 1800
+const ARC_SPREAD_MS = 1500
+const ARC_REST_MARGIN_MS = 120
 const ARC_SEGMENTS = 36
 const PICK_RADIUS_PX = 16
 const MISS_STUB = 1.3 // height of the short beam over a missed shot
@@ -163,6 +167,8 @@ export class CourtScene {
   private playing = false
   private playStart = 0
   private stagger = 0
+  /** When the flight-path balls last started their one pass (set when the mode or the data is applied). */
+  private arcsStart = 0
   private dirty = true
   private shadows: THREE.InstancedMesh | null = null
   private shadowGeo = new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2)
@@ -949,7 +955,13 @@ export class CourtScene {
     this.updateMarker()
     for (const label of this.labels) label.visible = m === 'heat'
     if (this.arcs) this.arcs.visible = m === 'arcs'
+    this.arcsStart = performance.now()
     this.dirty = true
+  }
+
+  /** True while the flight-path balls are still in their one pass (plus a frame to hide them at the end). */
+  private arcsFlying(now: number): boolean {
+    return this.mode === 'arcs' && !this.opts.reducedMotion && now - this.arcsStart < ARC_PASS_MS + ARC_SPREAD_MS + ARC_REST_MARGIN_MS
   }
 
   // ---------- per-frame work ----------
@@ -1008,10 +1020,14 @@ export class CourtScene {
       if (this.playing && local > 0 && local < FLIGHT_MS) {
         this.arcPoint(i, local / FLIGHT_MS, tmp)
         ballScale = 1
-      } else if (!this.playing && this.mode === 'arcs' && !this.opts.reducedMotion) {
-        const u = (now / 2600 + i * 0.173) % 1
-        this.arcPoint(i, u, tmp)
-        ballScale = 0.55
+      } else if (!this.playing && this.arcsFlying(now)) {
+        // one pass per ball, the starts spread out so the court does not fill with balls at once
+        const delay = n > 1 ? (i / (n - 1)) * ARC_SPREAD_MS : 0
+        const u = (now - this.arcsStart - delay) / ARC_PASS_MS
+        if (u > 0 && u < 1) {
+          this.arcPoint(i, u, tmp)
+          ballScale = 0.55
+        }
       }
       d.rotation.set(0, 0, 0)
       d.position.copy(tmp)
@@ -1071,7 +1087,7 @@ export class CourtScene {
     if (this.film) this.updateFilm(now)
     else this.controls.update()
     if (this.hexGrowing && this.mode === 'heat') this.layoutHexes(now)
-    if (this.dirty || this.playing || (this.mode === 'arcs' && !this.opts.reducedMotion)) {
+    if (this.dirty || this.playing || this.arcsFlying(now)) {
       this.layout(now)
       this.dirty = false
     }
